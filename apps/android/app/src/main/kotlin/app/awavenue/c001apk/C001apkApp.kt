@@ -109,10 +109,11 @@ class C001apkApp : Application(), SingletonImageLoader.Factory {
         return ImageLoader.Builder(context)
             .components {
                 add(OkHttpNetworkFetcherFactory(callFactory = { imageClient }))
+                if (Build.VERSION.SDK_INT < 33) {
+                    add(GifDecoder.Factory())
+                }
                 if (Build.VERSION.SDK_INT >= 28) {
                     add(AnimatedImageDecoder.Factory())
-                } else {
-                    add(GifDecoder.Factory())
                 }
             }
             .apply { if (BuildConfig.DEBUG) logger(DebugLogger()) }

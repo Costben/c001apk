@@ -238,14 +238,24 @@ internal fun ExpandFrame(
     // Taken while the page underneath is still composed: it is disposed once this one is fully in.
     if (origin != null) {
         LaunchedEffect(origin) {
+            // The home route remains alive underneath the detail page. Its live layer is still
+            // available for the return animation, so taking a Picture here only makes RenderThread
+            // compete with the transition for an unused bitmap snapshot.
+            if (origin.page?.route == Route.Main) return@LaunchedEffect
             // The page that owns the element is disposed as soon as the new one is fully in. On a
             // page stacked over it that happens right around [SnapshotSettleMillis], so the still
             // taken after the wait can find the element already released. Take one on the first
             // frame too, while the element is certainly still drawn; the later one replaces it when
             // the element did survive long enough for the press feedback to be gone.
-            withFrameNanos { }
-            captureOriginPicture(origin)
-            delay(SnapshotSettleMillis)
+            if (Build.VERSION.SDK_INT <= 32) {
+                // LayerSnapshotV28 uses the renderer's Picture path. Let the first transition
+                // settle before asking for it on old RenderThread implementations.
+                delay(SnapshotSettleMillis)
+            } else {
+                withFrameNanos { }
+                captureOriginPicture(origin)
+                delay(SnapshotSettleMillis)
+            }
             captureOriginPicture(origin)
         }
     }
@@ -449,7 +459,7 @@ internal suspend fun captureLayerBitmap(layer: GraphicsLayer): ImageBitmap? {
  * Oversized tall feed cards or layers released mid-frame are skipped instead of crashing entry.
  */
 private suspend fun captureOriginPicture(origin: ExpandOrigin) {
-    if (!origin.isAvailable) return
+    if (origin.page?.route == Route.Main || !origin.isAvailable) return
     captureLayerBitmap(origin.layer)?.let { origin.picture = it }
 }
 
