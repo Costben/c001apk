@@ -27,6 +27,23 @@ enum class ImageBrowseQuality(val key: String, val label: String) {
 }
 
 /**
+ * 返回上一级时露出的页面怎么处理。
+ * - [Coui]：与 ColorOS 系统一致：整页横滑返回压黑遮罩，卡片缩回模糊 + 冷灰蓝遮罩 + 轻微缩小。
+ * - [DimOnly]：所有返回只压一层黑遮罩，不模糊、不缩放。
+ * - [None]：上一级保持原样。
+ */
+enum class BackRevealEffect(val key: String, val label: String) {
+    Coui("coui", "COUI 风格"),
+    DimOnly("dim", "仅压暗"),
+    None("none", "无"),
+    ;
+
+    companion object {
+        fun fromKey(key: String?): BackRevealEffect = entries.firstOrNull { it.key == key } ?: Coui
+    }
+}
+
+/**
  * Persistent settings and the API device profile. Values are Compose state so screens
  * recompose when a setting changes; writes go straight to SharedPreferences.
  *
@@ -92,6 +109,10 @@ class AppSettings(context: Context) {
 
     /** Whether image-viewer predictive back follows finger XY and flings along the release direction. */
     var predictiveBackImageFling by mutableStateOf(prefs.getBoolean(KEY_PREDICTIVE_BACK_IMAGE_FLING, false))
+        private set
+
+    /** 返回上一级时露出页面的遮罩 / 模糊风格。 */
+    var backRevealEffect by mutableStateOf(BackRevealEffect.fromKey(prefs.getString(KEY_BACK_REVEAL_EFFECT, null)))
         private set
 
     var recordHistory by mutableStateOf(prefs.getBoolean(KEY_RECORD_HISTORY, true))
@@ -230,6 +251,9 @@ class AppSettings(context: Context) {
 
     fun updatePredictiveBackImageFling(value: Boolean) =
         put { putBoolean(KEY_PREDICTIVE_BACK_IMAGE_FLING, value) }.also { predictiveBackImageFling = value }
+
+    fun updateBackRevealEffect(value: BackRevealEffect) =
+        put { putString(KEY_BACK_REVEAL_EFFECT, value.key) }.also { backRevealEffect = value }
 
     fun updateRecordHistory(value: Boolean) = put { putBoolean(KEY_RECORD_HISTORY, value) }.also { recordHistory = value }
 
@@ -378,6 +402,7 @@ class AppSettings(context: Context) {
         const val KEY_PREDICTIVE_BACK = "predictiveBack"
         const val KEY_PREDICTIVE_BACK_CARD_FLING = "predictiveBackCardFling"
         const val KEY_PREDICTIVE_BACK_IMAGE_FLING = "predictiveBackImageFling"
+        const val KEY_BACK_REVEAL_EFFECT = "backRevealEffect"
         const val KEY_RECORD_HISTORY = "recordHistory"
         const val KEY_HISTORY_CARD_MODE = "historyCardMode"
         const val KEY_SHOW_EMOJI = "showEmoji"

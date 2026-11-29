@@ -15,6 +15,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
@@ -120,6 +121,10 @@ import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.squircle.SquircleShape
 import io.github.suqi8.coui.kmp.squircle.isSquircleEnabled
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.utils.CardExpandTransitionDefaults
+import io.github.suqi8.coui.kmp.utils.cardExpandBackdrop
+import io.github.suqi8.coui.kmp.utils.predictiveBackBackgroundScrim
+import app.awavenue.c001apk.data.BackRevealEffect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -148,6 +153,7 @@ fun AppNavHost(
     val predictiveBack = LocalApp.current.settings.predictiveBack
     val predictiveBackCardFling = LocalApp.current.settings.predictiveBackCardFling
     val predictiveBackImageFling = LocalApp.current.settings.predictiveBackImageFling
+    val backRevealEffect = LocalApp.current.settings.backRevealEffect
     val scope = rememberCoroutineScope()
     val imageOrigins = remember { ImageOrigins() }
     // The current tab's bar line; a card returning into a main-tab list is scrolled clear of it.
@@ -414,6 +420,101 @@ fun AppNavHost(
                 },
         ) {
             val overlay = if (paneEntry != null) null else navigator.stack.lastOrNull()?.takeIf { navigator.hasOverlay }
+            fun activeOverlayEntry(): BackStackEntry? =
+                if (currentPaneEntry != null) null else navigator.stack.lastOrNull()?.takeIf { navigator.hasOverlay }
+            fun activeLeavingSlide(): BackStackEntry? =
+                leavingEntries.lastOrNull { it.popped && !it.shrinksToOrigin() && !it.previewed && !it.fastForwarded }
+            fun activeLeavingCardExpand(): BackStackEntry? =
+                leavingEntries.lastOrNull { it.popped && it.isCardExpandRoute() && !it.previewed && !it.fastForwarded }
+
+            // 卡片展开/缩回过渡的独立背景子弹簧通道（模糊 + 冷灰蓝 ColorMix 遮罩 + 0.90x 向内缩放）。
+            val activeCardOverlay = overlay?.takeIf { it.isCardExpandRoute() }
+            var lastCardOverlay by remember { mutableStateOf<BackStackEntry?>(null) }
+            val pendingPoppedCard = lastCardOverlay?.takeIf {
+                it.popped && !it.previewed && !it.fastForwarded && !navigator.stack.contains(it)
+            }
+            fun currentLeavingCardExpand(): BackStackEntry? =
+                activeLeavingCardExpand() ?: pendingPoppedCard
+            val leavingCardExpand = currentLeavingCardExpand()
+            SideEffect { lastCardOverlay = activeCardOverlay }
+            val cardBackdropAnim = remember { Animatable(0f) }
+            var cardBackdropTailEntry by remember { mutableStateOf<BackStackEntry?>(null) }
+            var backdropCommitSnapped by remember(leavingCardExpand) { mutableStateOf(false) }
+
+            LaunchedEffect(activeCardOverlay, leavingCardExpand, wide) {
+                when {
+                    leavingCardExpand != null -> {
+                        cardBackdropTailEntry = navigator.stack.lastOrNull()
+                        val start = minOf(cardBackdropAnim.value, leavingCardExpand.exitStartProgress)
+                        cardBackdropAnim.snapTo(start)
+                        backdropCommitSnapped = true
+                        cardBackdropAnim.animateTo(
+                            targetValue = 0f,
+                            animationSpec = CardExpandTransitionDefaults.backdropCloseSpringSpec(largeScreen = wide),
+                        )
+                        cardBackdropTailEntry = null
+                    }
+                    activeCardOverlay != null -> {
+                        val wasOpened = activeCardOverlay.cardBackdropOpened
+                        activeCardOverlay.cardBackdropOpened = true
+                        cardBackdropTailEntry = null
+                        backdropCommitSnapped = false
+                        if (wasOpened || activeCardOverlay.enterFastForward) {
+                            cardBackdropAnim.snapTo(1f)
+                        } else {
+                            cardBackdropAnim.snapTo(0f)
+                            cardBackdropAnim.animateTo(
+                                targetValue = 1f,
+                                animationSpec = CardExpandTransitionDefaults.backdropOpenSpringSpec(largeScreen = wide),
+                            )
+                        }
+                    }
+                    else -> {
+                        cardBackdropTailEntry = null
+                        backdropCommitSnapped = false
+                        cardBackdropAnim.snapTo(0f)
+                    }
+                }
+            }
+            LaunchedEffect(activeCardOverlay, activeCardOverlay?.enterFastForward) {
+                if (activeCardOverlay != null && activeCardOverlay.enterFastForward && leavingCardExpand == null) {
+                    cardBackdropAnim.snapTo(1f)
+                }
+            }
+
+            fun BackStackEntry.cardExpandParent(): BackStackEntry? {
+                val index = navigator.stack.indexOf(this)
+                return if (index > 0) navigator.stack[index - 1] else origin?.page
+            }
+
+            fun isCardExpandBackdropActiveFor(hostEntry: BackStackEntry?): Boolean {
+                if (hostEntry == null || currentPaneEntry != null) return false
+                val currentGesture = gestureEntry?.takeIf { revealing && it.isCardExpandRoute() }
+                if (currentGesture != null) {
+                    return currentGesture.cardExpandParent() === hostEntry
+                }
+                val currentLeaving = currentLeavingCardExpand()
+                if (currentLeaving != null) {
+                    return navigator.stack.lastOrNull() === hostEntry
+                }
+                val currentOverlay = activeOverlayEntry()?.takeIf { it.isCardExpandRoute() }
+                if (currentOverlay != null && currentOverlay.cardExpandParent() === hostEntry) {
+                    return (currentOverlay.cardEnterProgress?.invoke() ?: 1f) < 1f
+                }
+                return cardBackdropTailEntry === hostEntry &&
+                    cardBackdropAnim.value > CardExpandTransitionDefaults.BACKDROP_SCRIM_THRESHOLD_ALPHA
+            }
+
+            fun cardExpandBackdropProgress(): Float {
+                val currentLeaving = currentLeavingCardExpand()
+                val animValue = when {
+                    currentLeaving != null && !backdropCommitSnapped ->
+                        minOf(cardBackdropAnim.value, currentLeaving.exitStartProgress)
+                    else -> cardBackdropAnim.value
+                }
+                val currentGesture = gestureEntry?.takeIf { revealing && it.isCardExpandRoute() }
+                return if (currentGesture != null) minOf(animValue, gestureProgress) else animValue
+            }
             Row(Modifier.fillMaxSize()) {
                 // The list keeps its composition even when the reader hides it, so its scroll
                 // position and tabs are still there when it comes back; at zero width it also
@@ -427,7 +528,36 @@ fun AppNavHost(
                                 else -> Modifier.weight(ListPaneWeight)
                             },
                         )
-                        .fillMaxHeight(),
+                        .fillMaxHeight()
+                        .backRevealScrim(
+                            effect = backRevealEffect,
+                            active = {
+                                val activeOverlay = activeOverlayEntry()
+                                val gesturedSlide = gestureEntry?.takeIf { revealing && !it.shrinksToOrigin() }
+                                val leavingSlide = activeLeavingSlide()
+                                when {
+                                    gesturedSlide != null -> navigator.stack.size == 2
+                                    activeOverlay == null -> leavingSlide != null
+                                    else -> navigator.stack.size == 2 && !activeOverlay.shrinksToOrigin() &&
+                                        (activeOverlay.slideEnterProgress?.invoke() ?: 1f) < 1f
+                                }
+                            },
+                            backProgress = {
+                                val activeOverlay = activeOverlayEntry()
+                                val gesturedSlide = gestureEntry?.takeIf { revealing && !it.shrinksToOrigin() }
+                                val leavingSlide = activeLeavingSlide()
+                                when {
+                                    gesturedSlide != null -> 1f - gestureProgress
+                                    activeOverlay == null -> leavingSlide?.slideExitBackProgress?.invoke() ?: 1f
+                                    else -> 1f - (activeOverlay.slideEnterProgress?.invoke() ?: 1f)
+                                }
+                            },
+                        )
+                        .backRevealCardBackdrop(
+                            effect = backRevealEffect,
+                            active = { isCardExpandBackdropActiveFor(navigator.stack.firstOrNull()) },
+                            progress = { cardExpandBackdropProgress() },
+                        ),
                 ) {
                     CompositionLocalProvider(
                         LocalCurrentBackStackEntry provides navigator.stack.firstOrNull(),
@@ -462,7 +592,20 @@ fun AppNavHost(
                 else -> null
             }
             if (below != null && below !== navigator.stack.firstOrNull()) {
-                RevealedRoute(below)
+                RevealedRoute(
+                    entry = below,
+                    modifier = Modifier
+                        .backRevealScrim(
+                            effect = backRevealEffect,
+                            active = { gestureEntry != null && revealing && gestureEntry?.shrinksToOrigin() == false },
+                            backProgress = { 1f - gestureProgress },
+                        )
+                        .backRevealCardBackdrop(
+                            effect = backRevealEffect,
+                            active = { isCardExpandBackdropActiveFor(below) },
+                            progress = { cardExpandBackdropProgress() },
+                        ),
+                )
             }
 
             // A page in the pane is already on screen beside the list; sliding it in as well would
@@ -568,6 +711,8 @@ fun AppNavHost(
                         onDispose { entry.detach() }
                     }
                     val grows = remember(entry) { entry.growsFromOrigin() }
+                    val isCardExpand = remember(entry) { entry.isCardExpandRoute() }
+                    val slidesIn = remember(entry) { !entry.shown && !entry.shrinksToOrigin() }
                     // A page that grows out of a row draws its own frame shape; every other page
                     // slides as a rounded card.
                     val slides = !grows
@@ -588,12 +733,17 @@ fun AppNavHost(
                     }
                     val progress = transition.animateFloat(
                         transitionSpec = {
-                            val duration = when {
-                                targetState == EnterExitState.PostExit && (entry.previewed || entry.fastForwarded) -> 0
-                                targetState == EnterExitState.PostExit -> exitExpandDuration()
-                                else -> ExpandDurationMillis
+                            when {
+                                targetState == EnterExitState.PostExit && (entry.previewed || entry.fastForwarded) -> snap()
+                                targetState == EnterExitState.Visible && (entry.shown || entry.enterFastForward) -> snap()
+                                isCardExpand && targetState == EnterExitState.Visible && grows ->
+                                    CardExpandTransitionDefaults.openSpringSpec(largeScreen = wide)
+                                isCardExpand && targetState == EnterExitState.PostExit ->
+                                    CardExpandTransitionDefaults.closeSpringSpec(largeScreen = wide)
+                                targetState == EnterExitState.PostExit ->
+                                    tween(exitExpandDuration(), easing = ExpandEasing)
+                                else -> tween(ExpandDurationMillis, easing = ExpandEasing)
                             }
-                            tween(duration, easing = ExpandEasing)
                         },
                         label = "expand",
                     ) { target(it) }
@@ -612,9 +762,7 @@ fun AppNavHost(
                         transitionSpec = {
                             val duration = when {
                                 targetState == EnterExitState.PostExit && (entry.previewed || entry.fastForwarded) -> 0
-                                targetState == EnterExitState.PostExit &&
-                                    !entry.shrinksToOrigin() &&
-                                    entry.exitStartProgress < 1f ->
+                                targetState == EnterExitState.PostExit && !entry.shrinksToOrigin() ->
                                     (RouteSlideMillis * entry.exitStartProgress).roundToInt().coerceAtLeast(1)
                                 else -> 0
                             }
@@ -622,11 +770,54 @@ fun AppNavHost(
                         },
                         label = "slide-commit",
                     ) { state ->
-                        if (state == EnterExitState.PostExit && entry.popped && !entry.shrinksToOrigin() && entry.exitStartProgress < 1f) {
-                            0f
-                        } else {
-                            1f
+                        if (state == EnterExitState.PostExit && entry.popped && !entry.shrinksToOrigin()) 0f else 1f
+                    }
+                    val slideEnterScrim = transition.animateFloat(
+                        transitionSpec = {
+                            val duration = if (targetState == EnterExitState.Visible && slidesIn && !entry.enterFastForward) {
+                                RouteSlideMillis
+                            } else {
+                                0
+                            }
+                            tween(duration, easing = ExpandEasing)
+                        },
+                        label = "slide-enter-scrim",
+                    ) { state ->
+                        if (state == EnterExitState.PreEnter && slidesIn) 0f else 1f
+                    }
+                    val exitBackProgressReader: () -> Float = remember(entry, slideCommit) {
+                        { 1f - slideCommit.value * entry.exitStartProgress }
+                    }
+                    val enterProgressReader: () -> Float = remember(entry, slideEnterScrim, transition, slidesIn) {
+                        {
+                            if (slidesIn && !entry.enterFastForward && !entry.popped &&
+                                transition.currentState == EnterExitState.PreEnter &&
+                                transition.targetState == EnterExitState.Visible &&
+                                transition.isRunning
+                            ) {
+                                slideEnterScrim.value
+                            } else {
+                                1f
+                            }
                         }
+                    }
+                    val cardEnterProgressReader: () -> Float = remember(entry, progress, transition, grows, isCardExpand) {
+                        {
+                            if (isCardExpand && grows && !entry.enterFastForward && !entry.popped &&
+                                transition.currentState == EnterExitState.PreEnter &&
+                                transition.targetState == EnterExitState.Visible &&
+                                transition.isRunning
+                            ) {
+                                progress.value
+                            } else {
+                                1f
+                            }
+                        }
+                    }
+                    SideEffect {
+                        entry.slideExitBackProgress = exitBackProgressReader
+                        entry.slideEnterProgress = enterProgressReader
+                        entry.cardEnterProgress = cardEnterProgressReader
                     }
                     val previewing = gestureEntry === entry
                     val entryGesture = if (previewing) gesture else SettledGesture
@@ -655,24 +846,33 @@ fun AppNavHost(
                             )
                         }
                     }
+                    LaunchedEffect(entry, transition.currentState, transition.isRunning) {
+                        if (transition.currentState == EnterExitState.Visible && !transition.isRunning) {
+                            entry.enterFastForward = false
+                        }
+                    }
                     val pageProgress: () -> Float = remember(progress, entryGesture, entry) {
                         {
-                            val baseProgress = if (!entry.popped && entry.enterFastForward) 1f else progress.value
+                            // Always read progress.value so layer/draw modifiers remain subscribed
+                            // across enter fast-forwards and fire every exit frame when popped.
+                            val animProgress = progress.value
+                            val baseProgress = if (!entry.popped && entry.enterFastForward) 1f else animProgress
                             when {
                                 entry.previewed || (entry.popped && entry.fastForwarded) -> 0f
                                 entry.popped && entry.shrinksToOrigin() ->
-                                    minOf(progress.value * entry.exitStartProgress, entryGesture())
+                                    minOf(animProgress * entry.exitStartProgress, entryGesture())
                                 else -> minOf(baseProgress, entryGesture())
                             }
                         }
                     }
                     val pageFade: () -> Float = remember(fade, entryGesture, entry) {
                         {
-                            val baseFade = if (!entry.popped && entry.enterFastForward) 1f else fade.value
+                            val animFade = fade.value
+                            val baseFade = if (!entry.popped && entry.enterFastForward) 1f else animFade
                             when {
                                 entry.previewed || (entry.popped && entry.fastForwarded) -> 0f
                                 entry.popped && entry.shrinksToOrigin() ->
-                                    minOf(fade.value * entry.exitStartProgress, entryGesture())
+                                    minOf(animFade * entry.exitStartProgress, entryGesture())
                                 else -> minOf(baseFade, entryGesture())
                             }
                         }
@@ -719,7 +919,35 @@ fun AppNavHost(
                                         shape = slideShape
                                         clip = true
                                     }
-                                },
+                                }
+                                .backRevealScrim(
+                                    effect = backRevealEffect,
+                                    active = {
+                                        val activeOverlay = activeOverlayEntry()
+                                        val leavingSlide = activeLeavingSlide()
+                                        when {
+                                            entry.popped -> false
+                                            entry === activeOverlay -> leavingSlide != null
+                                            activeOverlay != null && !activeOverlay.shrinksToOrigin() ->
+                                                (activeOverlay.slideEnterProgress?.invoke() ?: 1f) < 1f
+                                            else -> false
+                                        }
+                                    },
+                                    backProgress = {
+                                        val activeOverlay = activeOverlayEntry()
+                                        val leavingSlide = activeLeavingSlide()
+                                        when {
+                                            entry === activeOverlay -> leavingSlide?.slideExitBackProgress?.invoke() ?: 1f
+                                            activeOverlay != null -> 1f - (activeOverlay.slideEnterProgress?.invoke() ?: 1f)
+                                            else -> 1f
+                                        }
+                                    },
+                                )
+                                .backRevealCardBackdrop(
+                                    effect = backRevealEffect,
+                                    active = { !entry.popped && isCardExpandBackdropActiveFor(entry) },
+                                    progress = { cardExpandBackdropProgress() },
+                                ),
                         ) {
                             ExpandFrame(
                                 origin = entry.origin,
@@ -918,12 +1146,12 @@ internal const val SnapshotSettleMillis = 220L
  * so the reveal is always the page the pop will actually land on.
  */
 @Composable
-private fun RevealedRoute(entry: BackStackEntry) = key(entry) {
-    ComposedRevealedRoute(entry)
+private fun RevealedRoute(entry: BackStackEntry, modifier: Modifier = Modifier) = key(entry) {
+    ComposedRevealedRoute(entry, modifier)
 }
 
 @Composable
-private fun ComposedRevealedRoute(entry: BackStackEntry) {
+private fun ComposedRevealedRoute(entry: BackStackEntry, modifier: Modifier = Modifier) {
     // The page's own state is the restore source, so anything it filed under an explicit key still
     // comes back here. What this composition files is never written back to the entry: its values
     // sit under this composition's own slots, which the real page can never read, so saving them
@@ -940,11 +1168,13 @@ private fun ComposedRevealedRoute(entry: BackStackEntry) {
         LocalPageMemory provides entry.memory,
         LocalCurrentBackStackEntry provides entry,
     ) {
-        Scaffold(
-            containerColor = Color.Transparent,
-            contentWindowInsets = WindowInsets(0),
-        ) {
-            Box(Modifier.fillMaxSize()) { RouteHost(entry.route) }
+        Box(Modifier.fillMaxSize().then(modifier)) {
+            Scaffold(
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets(0),
+            ) {
+                Box(Modifier.fillMaxSize()) { RouteHost(entry.route) }
+            }
         }
     }
 }
@@ -1092,4 +1322,29 @@ private fun RouteHost(route: Route) {
         is Route.Chat -> ChatScreen(ukey = route.ukey, uid = route.uid, username = route.username)
         is Route.Copy -> CopyScreen(text = route.text)
     }
+}
+
+/** 整页横滑返回时上一级的黑遮罩；COUI 风格与仅压暗都保留（系统整页返回本就只压暗）。 */
+private fun Modifier.backRevealScrim(
+    effect: BackRevealEffect,
+    active: () -> Boolean,
+    backProgress: () -> Float,
+): Modifier =
+    if (effect == BackRevealEffect.None) this
+    else predictiveBackBackgroundScrim(active = active, backProgress = backProgress)
+
+/** 卡片展开 / 缩回时上一级的背景：COUI 风格走系统便签同款模糊，仅压暗退到纯黑遮罩。 */
+@Composable
+private fun Modifier.backRevealCardBackdrop(
+    effect: BackRevealEffect,
+    active: () -> Boolean,
+    progress: () -> Float,
+): Modifier = when (effect) {
+    BackRevealEffect.Coui -> cardExpandBackdrop(active = active, progress = progress)
+    BackRevealEffect.DimOnly -> cardExpandBackdrop(
+        active = active,
+        progress = progress,
+        style = CardExpandTransitionDefaults.DimOnlyBackdropStyle,
+    )
+    BackRevealEffect.None -> this
 }

@@ -102,6 +102,7 @@ import io.github.suqi8.coui.kmp.overlay.OverlayAlertDialog
 import io.github.suqi8.coui.kmp.overlay.OverlayListPopup
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
+import app.awavenue.c001apk.data.BackRevealEffect
 import io.github.suqi8.coui.kmp.preference.SliderPreference
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -467,6 +468,14 @@ fun SettingsScreen() {
                             onCheckedChange = settings::updatePredictiveBack,
                             startAction = { PreferenceStartIcon(COUIIcons.Back) },
                             cardListPosition = CardListPosition.Head,
+                        )
+                        OverlayDropdownPreference(
+                            title = "上一级页面效果",
+                            items = BackRevealEffect.entries.map { it.label },
+                            selectedIndex = BackRevealEffect.entries.indexOf(settings.backRevealEffect),
+                            onSelectedIndexChange = { settings.updateBackRevealEffect(BackRevealEffect.entries[it]) },
+                            startAction = { PreferenceStartIcon(COUIIcons.Background) },
+                            cardListPosition = CardListPosition.Middle,
                         )
                         SwitchPreference(
                             title = "动态卡片返回跟手轨迹",

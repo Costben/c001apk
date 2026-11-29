@@ -16,7 +16,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -48,6 +47,7 @@ import androidx.compose.ui.util.lerp
 import io.github.suqi8.coui.kmp.squircle.SquircleShape
 import io.github.suqi8.coui.kmp.squircle.isSquircleEnabled
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.utils.calculateCardExpandCornerBlend
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -186,8 +186,6 @@ internal fun rememberScreenCornerRadius(): Dp {
 internal val ExpandEasing = CubicBezierEasing(0.3f, 0f, 0.1f, 1f)
 internal const val ExpandDurationMillis = 420
 
-private const val ScrimAlpha = 0.3f
-
 // The card and the page lay out the same post differently, so they never show at once: the card
 // is gone by CardFadeEnd and the page only starts at it, over the frame's own fill.
 private const val CardFadeEnd = 0.25f
@@ -256,14 +254,6 @@ internal fun ExpandFrame(
         Modifier
             .fillMaxSize()
             .onPlaced { frame.host = it }
-            .drawBehind {
-                // Only while the page grows over the one it came from: on the way out that page is
-                // exactly what the user is returning to, and dimming it made the reveal land on a
-                // brighter screen than the one the gesture showed.
-                if (active() != null && !exiting()) {
-                    drawRect(Color.Black, alpha = ScrimAlpha * progress())
-                }
-            }
             .graphicsLayer {
                 val source = active()
                 val bounds = source?.let { frame.bounds(it, freeze = !exiting()) }
@@ -293,7 +283,11 @@ internal fun ExpandFrame(
                     clip = false
                     return@graphicsLayer
                 }
-                val radius = lerp(source.cornerRadius.toPx(), screenCornerRadius.toPx(), p) / scale
+                val radius = lerp(
+                    source.cornerRadius.toPx(),
+                    screenCornerRadius.toPx(),
+                    calculateCardExpandCornerBlend(p),
+                ) / scale
                 val unscaledHeight = height / scale
                 if (!radius.isFinite() || !unscaledHeight.isFinite() || unscaledHeight <= 0f) {
                     translationX = 0f
@@ -479,3 +473,6 @@ internal fun BackStackEntry.growsFromOrigin(): Boolean =
 
 /** Whether a popped route can shrink back into its origin. */
 internal fun BackStackEntry.shrinksToOrigin(): Boolean = origin?.hasBounds == true || route is Route.ImageView
+
+/** Whether this route uses ColorOS card-container expand/collapse transitions instead of ImageView or slide. */
+internal fun BackStackEntry.isCardExpandRoute(): Boolean = origin?.hasBounds == true && route !is Route.ImageView

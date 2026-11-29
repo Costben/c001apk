@@ -3,6 +3,7 @@ package app.awavenue.c001apk.ui.nav
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -28,7 +29,7 @@ class BackStackEntry internal constructor(
     internal var shown = false
 
     /** Set when back takes the entry off the stack, as opposed to a replace swapping it out. */
-    internal var popped = false
+    internal var popped by mutableStateOf(false)
 
     /** Set once the list under a popped entry has been scrolled clear of the app bar. */
     internal var returnScrolled = false
@@ -37,14 +38,14 @@ class BackStackEntry internal constructor(
     internal var alignScheduled = false
 
     /** Set when a back gesture had already pulled the screen away before it was popped. */
-    internal var previewed = false
+    internal var previewed by mutableStateOf(false)
 
     /**
      * Remaining transition progress [0f..1f] when a predictive back gesture commits on release.
      * Allows popping immediately (so touches reach beneath at once) while smoothly finishing the
      * exit from where the finger let go.
      */
-    internal var exitStartProgress = 1f
+    internal var exitStartProgress by mutableFloatStateOf(1f)
 
     /** Remaining finger-follow offset when a predictive back gesture commits on an origin route. */
     internal var exitStartOffset = Offset.Zero
@@ -57,6 +58,18 @@ class BackStackEntry internal constructor(
 
     /** Fast-forwards an ongoing enter expansion when the user taps before it settles. */
     internal var enterFastForward by mutableStateOf(false)
+
+    /** Live exit back-progress [0f..1f] while a slide route animates out, for underlying scrims. */
+    internal var slideExitBackProgress: (() -> Float)? = null
+
+    /** Live enter progress [0f..1f] while a slide route animates in, for underlying scrims. */
+    internal var slideEnterProgress: (() -> Float)? = null
+
+    /** Live enter progress [0f..1f] while a card-expand route animates in, for underlying backdrops. */
+    internal var cardEnterProgress: (() -> Float)? = null
+
+    /** Marks whether this card-expand entry has already started its opening backdrop transition. */
+    internal var cardBackdropOpened = false
 
     /**
      * What the screen looked like when another one was stacked over it, kept while it is covered. A
