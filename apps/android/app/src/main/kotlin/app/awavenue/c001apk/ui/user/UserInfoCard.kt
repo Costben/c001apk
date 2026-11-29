@@ -1,5 +1,6 @@
 package app.awavenue.c001apk.ui.user
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,6 +54,7 @@ import app.awavenue.c001apk.ui.common.rememberCapsuleShape
 import app.awavenue.c001apk.ui.image.imageOrigin
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.Route
+import coil3.BitmapImage
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Icon
@@ -66,6 +68,91 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 private val AvatarSize = 72.dp
 private val ActionButtonHeight = 36.dp
 private val BottomBridgeHeight = 16.dp
+internal const val CoverTopScrimAlpha = 0x52 / 255f
+internal const val CoverPlaceholderArgb = 0xFF1F2733.toInt()
+
+/**
+ * Samples the horizontal status-bar band `[bandTopPx, bandBottomPx]` of a `ContentScale.Crop`
+ * cover image (composited over [backdropArgb] with [overlayAlpha] top scrim) and returns true
+ * when its average luminance is dark enough to require white status bar icons.
+ */
+internal fun isCoverCropBandDark(
+    width: Int,
+    height: Int,
+    pixelAt: (x: Int, y: Int) -> Int,
+    containerWidthPx: Float,
+    containerHeightPx: Float,
+    bandTopPx: Float,
+    bandBottomPx: Float,
+    overlayAlpha: Float = CoverTopScrimAlpha,
+    backdropArgb: Int = CoverPlaceholderArgb,
+): Boolean {
+    if (width <= 0 || height <= 0 || containerWidthPx <= 0f || containerHeightPx <= 0f) return false
+    val clampedTop = bandTopPx.coerceIn(0f, containerHeightPx)
+    val clampedBottom = bandBottomPx.coerceIn(0f, containerHeightPx)
+    if (clampedBottom <= clampedTop) return false
+
+    val scale = maxOf(containerWidthPx / width.toFloat(), containerHeightPx / height.toFloat())
+    val drawnW = width * scale
+    val drawnH = height * scale
+    val offsetX = (containerWidthPx - drawnW) / 2f
+    val offsetY = (containerHeightPx - drawnH) / 2f
+    val scrimFactor = (1f - overlayAlpha).coerceIn(0f, 1f).toDouble()
+    val bgR = (backdropArgb ushr 16) and 0xFF
+    val bgG = (backdropArgb ushr 8) and 0xFF
+    val bgB = backdropArgb and 0xFF
+
+    val cols = 12
+    val rows = 6
+    var sum = 0.0
+    var count = 0
+    for (rIdx in 0 until rows) {
+        val sy = clampedTop + (clampedBottom - clampedTop) * ((rIdx + 0.5f) / rows)
+        val py = ((sy - offsetY) / scale).toInt().coerceIn(0, height - 1)
+        for (cIdx in 0 until cols) {
+            val sx = containerWidthPx * ((cIdx + 0.5f) / cols)
+            val px = ((sx - offsetX) / scale).toInt().coerceIn(0, width - 1)
+            val argb = pixelAt(px, py)
+            val a = ((argb ushr 24) and 0xFF) / 255.0
+            val r = (((argb ushr 16) and 0xFF) * a + bgR * (1.0 - a)) * scrimFactor
+            val g = (((argb ushr 8) and 0xFF) * a + bgG * (1.0 - a)) * scrimFactor
+            val b = ((argb and 0xFF) * a + bgB * (1.0 - a)) * scrimFactor
+            sum += (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+            count++
+        }
+    }
+    return count > 0 && (sum / count) < 0.48
+}
+
+/**
+ * Software-safe wrapper around [isCoverCropBandDark] for Coil-decoded [Bitmap]s (including
+ * `HARDWARE` bitmaps on Android).
+ */
+internal fun sampleCoverBandDark(
+    bitmap: Bitmap,
+    containerWidthPx: Float,
+    containerHeightPx: Float,
+    bandBottomPx: Float,
+): Boolean {
+    val readable = if (bitmap.config == Bitmap.Config.HARDWARE) {
+        runCatching { bitmap.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() ?: return true
+    } else {
+        bitmap
+    }
+    return try {
+        isCoverCropBandDark(
+            width = readable.width,
+            height = readable.height,
+            pixelAt = { x, y -> readable.getPixel(x, y) },
+            containerWidthPx = containerWidthPx,
+            containerHeightPx = containerHeightPx,
+            bandTopPx = 0f,
+            bandBottomPx = bandBottomPx,
+        )
+    } finally {
+        if (readable !== bitmap) readable.recycle()
+    }
+}
 
 /** The four counters under the name; [onStatClick] receives the index of the counter tapped. */
 object UserStat {
@@ -81,6 +168,7 @@ fun UserCoverBackdrop(
     cover: String,
     modifier: Modifier = Modifier,
     scale: Float = 1f,
+    onBitmapLoaded: ((Bitmap) -> Unit)? = null,
 ) {
     Box(modifier.clipToBounds()) {
         Box(
@@ -97,7 +185,12 @@ fun UserCoverBackdrop(
                     cover,
                     Modifier.matchParentSize(),
                     contentScale = ContentScale.Crop,
-                    placeholderColor = Color(0xFF1F2733),
+                    placeholderColor = Color(CoverPlaceholderArgb),
+                    onSuccess = onBitmapLoaded?.let { callback ->
+                        { success ->
+                            (success.result.image as? BitmapImage)?.bitmap?.let(callback)
+                        }
+                    },
                 )
             } else {
                 Box(
@@ -134,6 +227,7 @@ fun UserInfoCard(
     modifier: Modifier = Modifier,
     pullProgress: Float = 0f,
     hideInlineCover: Boolean = false,
+    onCoverBitmapLoaded: ((Bitmap) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val navigator = LocalNavigator.current
@@ -170,7 +264,11 @@ fun UserInfoCard(
             ),
     ) {
         if (!hideInlineCover) {
-            UserCoverBackdrop(cover = cover, modifier = Modifier.matchParentSize())
+            UserCoverBackdrop(
+                cover = cover,
+                modifier = Modifier.matchParentSize(),
+                onBitmapLoaded = onCoverBitmapLoaded,
+            )
         }
         Column(
             Modifier

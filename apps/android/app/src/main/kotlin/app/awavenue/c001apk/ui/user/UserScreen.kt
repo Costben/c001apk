@@ -1,5 +1,6 @@
 package app.awavenue.c001apk.ui.user
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,11 +59,16 @@ import app.awavenue.c001apk.ui.feed.ListStatus
 import app.awavenue.c001apk.ui.feed.PageLoader
 import app.awavenue.c001apk.ui.nav.FFFListType
 import app.awavenue.c001apk.ui.nav.LocalAppBarBounds
+import app.awavenue.c001apk.ui.nav.LocalCurrentBackStackEntry
 import app.awavenue.c001apk.ui.nav.LocalFeedListState
 import app.awavenue.c001apk.ui.nav.LocalNavigator
+import app.awavenue.c001apk.ui.nav.LocalRouteTransition
 import app.awavenue.c001apk.ui.nav.Route
 import app.awavenue.c001apk.ui.nav.rememberPageListState
 import app.awavenue.c001apk.ui.nav.rememberPageScrollBehavior
+import app.awavenue.c001apk.ui.theme.isAppInDarkTheme
+import io.github.suqi8.coui.kmp.basic.AppBarBlurOverlay
+import io.github.suqi8.coui.kmp.basic.AppBarBlurOverlayDefaults
 import io.github.suqi8.coui.kmp.basic.BindScrollToTop
 import io.github.suqi8.coui.kmp.basic.DropdownImpl
 import io.github.suqi8.coui.kmp.basic.DropdownItem
@@ -86,11 +92,14 @@ import io.github.suqi8.coui.kmp.icon.extended.Search
 import io.github.suqi8.coui.kmp.overlay.OverlayDialog
 import io.github.suqi8.coui.kmp.overlay.OverlayListPopup
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.utils.CouiSystemBarsEffect
 import io.github.suqi8.coui.kmp.utils.overScrollVertical
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.text.SimpleDateFormat
@@ -117,6 +126,8 @@ private class UserHeaderState(uid: String) : ViewModel() {
     val blocked = mutableStateOf(false)
     val resolvedUid = mutableStateOf(uid)
     val username = mutableStateOf("")
+    val sampledCoverUrl = mutableStateOf<String?>(null)
+    val coverBandDark = mutableStateOf(true)
 
     /** Set once the header has been fetched, so a return reuses it instead of loading it again. */
     var loaded = false
@@ -179,12 +190,74 @@ fun UserScreen(uid: String) {
         if (!header.loaded) loadUser(false)
     }
 
+    val density = LocalDensity.current
     val hasFeed = user != null && !blocked
+    val coverUrl = user?.string("cover").orEmpty()
+    val statusTopPx = with(density) { WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx() }
+    var headerWidthPx by remember { mutableIntStateOf(0) }
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    var coverBitmap by remember(coverUrl) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(coverUrl, coverBitmap, headerWidthPx, headerHeightPx, statusTopPx) {
+        if (coverUrl.isEmpty()) {
+            header.sampledCoverUrl.value = ""
+            header.coverBandDark.value = true
+            return@LaunchedEffect
+        }
+        val bitmap = coverBitmap ?: return@LaunchedEffect
+        if (headerWidthPx <= 0 || headerHeightPx <= 0 || statusTopPx <= 0f) return@LaunchedEffect
+        val dark = withContext(Dispatchers.Default) {
+            sampleCoverBandDark(
+                bitmap = bitmap,
+                containerWidthPx = headerWidthPx.toFloat(),
+                containerHeightPx = headerHeightPx.toFloat(),
+                bandBottomPx = statusTopPx,
+            )
+        }
+        header.sampledCoverUrl.value = coverUrl
+        header.coverBandDark.value = dark
+    }
+
+    val scrollAlpha = remember(listState, density, hasFeed) {
+        {
+            if (!hasFeed) {
+                1f
+            } else {
+                val scrolled = if (listState.firstVisibleItemIndex > 0) {
+                    Float.MAX_VALUE
+                } else {
+                    listState.firstVisibleItemScrollOffset.toFloat()
+                }
+                AppBarBlurOverlayDefaults.scrollAlpha(scrolled, density)
+            }
+        }
+    }
+    val scrolledPastCover by remember(scrollAlpha) {
+        derivedStateOf { scrollAlpha() >= 0.45f }
+    }
     val collapsed by remember {
         derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 240 }
     }
-    val opaque = collapsed || !hasFeed
-    val topBarIconTint = if (opaque) COUITheme.colorScheme.onSurface else Color.White
+
+    val currentEntry = LocalCurrentBackStackEntry.current
+    val routeTransition = LocalRouteTransition.current
+    val isTopRoute = routeTransition?.preview != true &&
+        currentEntry != null &&
+        navigator.stack.lastOrNull() === currentEntry
+    val darkTheme = isAppInDarkTheme(app.settings.darkMode)
+    val coverBandDark = if (coverUrl.isEmpty()) {
+        true
+    } else if (header.sampledCoverUrl.value == coverUrl) {
+        header.coverBandDark.value
+    } else {
+        true
+    }
+    val useWhiteStatusIcons = hasFeed && !scrolledPastCover && coverBandDark
+    CouiSystemBarsEffect(
+        darkStatusBarIcons = !(darkTheme || useWhiteStatusIcons),
+        darkNavigationBarIcons = !darkTheme,
+        active = { isTopRoute && routeTransition?.exiting?.invoke() != true },
+    )
 
     var followBusy by remember(uid) { mutableStateOf(false) }
 
@@ -236,67 +309,73 @@ fun UserScreen(uid: String) {
         edgeToEdge = true,
         topBar = {
             CompositionLocalProvider(LocalBackdrop provides backdrop) {
-                SmallTopAppBar(
-                    title = if (collapsed) username else "",
+                AppBarBlurOverlay(
                     modifier = Modifier.onGloballyPositioned {
                         appBarBounds.reportPage(
                             Route.User(uid),
                             it.positionInRoot().y + it.size.height,
                         )
                     },
-                    gradientGlass = true,
-                    color = if (opaque) COUITheme.colorScheme.surface else Color.Transparent,
-                    dividerColor = if (opaque) COUITheme.colorScheme.dividerLine else Color.Transparent,
-                    scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
-                            Icon(COUIIcons.ChevronBackward, contentDescription = "返回", tint = topBarIconTint)
-                        }
-                    },
-                    actions = {
-                        if (user != null) {
-                            if (!blocked) {
-                                TopBarIconButton(
-                                    onClick = rememberHapticClick {
-                                        navigator.push(
-                                            Route.Search(title = username, pageType = "user", pageParam = resolvedUid),
-                                        )
-                                    },
-                                ) {
-                                    Icon(COUIIcons.Search, contentDescription = "搜索", tint = topBarIconTint)
+                    containerColor = COUITheme.colorScheme.surface,
+                    scrollFraction = scrollAlpha,
+                ) {
+                    SmallTopAppBar(
+                        title = if (collapsed) username else "",
+                        color = Color.Transparent,
+                        dividerColor = Color.Transparent,
+                        showDivider = false,
+                        gradientGlass = false,
+                        scrollBehavior = scrollBehavior,
+                        navigationIcon = {
+                            TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
+                                Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                            }
+                        },
+                        actions = {
+                            if (user != null) {
+                                if (!blocked) {
+                                    TopBarIconButton(
+                                        onClick = rememberHapticClick {
+                                            navigator.push(
+                                                Route.Search(title = username, pageType = "user", pageParam = resolvedUid),
+                                            )
+                                        },
+                                    ) {
+                                        Icon(COUIIcons.Search, contentDescription = "搜索")
+                                    }
+                                }
+                                Box {
+                                    TopBarIconButton(onClick = rememberHapticClick { menuOpen = true }) {
+                                        Icon(COUIIcons.More, contentDescription = "更多")
+                                    }
+                                    UserMenu(
+                                        show = menuOpen,
+                                        blocked = blocked,
+                                        onDismiss = { menuOpen = false },
+                                        onSelect = { item ->
+                                            menuOpen = false
+                                            when (item) {
+                                                UserMenuItem.Copy -> context.copyText(Protocol.shareLink("u", resolvedUid))
+                                                UserMenuItem.Share -> context.shareText(Protocol.shareLink("u", resolvedUid))
+                                                UserMenuItem.Block -> {
+                                                    app.blacklist.blockUser(resolvedUid)
+                                                    blocked = true
+                                                }
+                                                UserMenuItem.Unblock -> {
+                                                    app.blacklist.unblockUser(resolvedUid)
+                                                    blocked = false
+                                                }
+                                                UserMenuItem.Report ->
+                                                    navigator.push(Route.Web(Protocol.reportLink(resolvedUid, isUser = true)))
+                                                UserMenuItem.Info -> infoOpen = true
+                                            }
+                                        },
+                                    )
                                 }
                             }
-                            Box {
-                                TopBarIconButton(onClick = rememberHapticClick { menuOpen = true }) {
-                                    Icon(COUIIcons.More, contentDescription = "更多", tint = topBarIconTint)
-                                }
-                                UserMenu(
-                                    show = menuOpen,
-                                    blocked = blocked,
-                                    onDismiss = { menuOpen = false },
-                                    onSelect = { item ->
-                                        menuOpen = false
-                                        when (item) {
-                                            UserMenuItem.Copy -> context.copyText(Protocol.shareLink("u", resolvedUid))
-                                            UserMenuItem.Share -> context.shareText(Protocol.shareLink("u", resolvedUid))
-                                            UserMenuItem.Block -> {
-                                                app.blacklist.blockUser(resolvedUid)
-                                                blocked = true
-                                            }
-                                            UserMenuItem.Unblock -> {
-                                                app.blacklist.unblockUser(resolvedUid)
-                                                blocked = false
-                                            }
-                                            UserMenuItem.Report ->
-                                                navigator.push(Route.Web(Protocol.reportLink(resolvedUid, isUser = true)))
-                                            UserMenuItem.Info -> infoOpen = true
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             }
         },
     ) { innerPadding ->
@@ -322,8 +401,6 @@ fun UserScreen(uid: String) {
                             )
                         }
                         val refreshState = rememberFullPagePullToRefreshState()
-                        var headerHeightPx by remember { mutableIntStateOf(0) }
-                        val coverUrl = user?.string("cover").orEmpty()
                         val pullExpanding = refreshState.dragOffset > 0.5f && headerHeightPx > 0
                         UserFeed(
                             viewModel = feed,
@@ -350,9 +427,13 @@ fun UserScreen(uid: String) {
                                             }
                                             navigator.push(Route.FFFList(target, uid = resolvedUid))
                                         },
-                                        modifier = Modifier.onSizeChanged { headerHeightPx = it.height },
+                                        modifier = Modifier.onSizeChanged {
+                                            headerWidthPx = it.width
+                                            headerHeightPx = it.height
+                                        },
                                         pullProgress = refreshState.pullProgress,
                                         hideInlineCover = pullExpanding,
+                                        onCoverBitmapLoaded = { coverBitmap = it },
                                     )
                                 }
                             },
