@@ -33,7 +33,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,13 +42,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -76,14 +71,12 @@ import app.awavenue.c001apk.ui.common.AppBarTitleSize
 import app.awavenue.c001apk.ui.common.AppIcons
 import app.awavenue.c001apk.ui.common.AppFloatingActionButton
 import app.awavenue.c001apk.ui.common.AppPullToRefresh
-import app.awavenue.c001apk.ui.common.BindTopRowScrollReset
 import app.awavenue.c001apk.ui.common.NetworkImage
 import app.awavenue.c001apk.ui.common.TopBarIconButton
 import app.awavenue.c001apk.ui.common.copyText
 import app.awavenue.c001apk.ui.common.glassSource
 import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
 import app.awavenue.c001apk.ui.common.rememberSquircleShape
-import app.awavenue.c001apk.ui.common.rememberTopRowScrollBehavior
 import app.awavenue.c001apk.ui.common.shareText
 import app.awavenue.c001apk.ui.common.toast
 import app.awavenue.c001apk.ui.feed.EntityItem
@@ -96,6 +89,7 @@ import app.awavenue.c001apk.ui.feed.PageLoader
 import app.awavenue.c001apk.ui.feed.reply.ReplyComposerSheet
 import app.awavenue.c001apk.ui.feed.reply.ReplyTarget
 import app.awavenue.c001apk.ui.nav.LocalAppBarBounds
+import app.awavenue.c001apk.ui.nav.LocalCurrentBackStackEntry
 import app.awavenue.c001apk.ui.nav.LocalFeedListState
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.LocalPageMemory
@@ -105,6 +99,7 @@ import app.awavenue.c001apk.ui.nav.Route
 import app.awavenue.c001apk.ui.nav.pageMemoryPage
 import app.awavenue.c001apk.ui.nav.rememberPageListState
 import app.awavenue.c001apk.ui.nav.rememberPageMemoryRecorder
+import app.awavenue.c001apk.ui.nav.rememberPageScrollBehavior
 import app.awavenue.c001apk.ui.search.InPlaceSearchBar
 import app.awavenue.c001apk.ui.search.InPlaceSearchPanel
 import app.awavenue.c001apk.ui.search.SearchResultTabs
@@ -113,6 +108,7 @@ import app.awavenue.c001apk.ui.theme.CappedChromeFontDensity
 import io.github.suqi8.coui.kmp.basic.AppBarBlurOverlay
 import io.github.suqi8.coui.kmp.basic.AppBarBlurOverlayDefaults
 import io.github.suqi8.coui.kmp.basic.BindScrollToTop
+import io.github.suqi8.coui.kmp.basic.BindTopAppBarScrollReset
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.ButtonSize
@@ -135,7 +131,6 @@ import io.github.suqi8.coui.kmp.basic.TextButton
 import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
 import io.github.suqi8.coui.kmp.basic.TopAppBarDefaults
 import io.github.suqi8.coui.kmp.basic.TwoRowTopAppBarDefaults
-import io.github.suqi8.coui.kmp.basic.rememberTopAppBarState
 import io.github.suqi8.coui.kmp.basic.scrollToTopOnTap
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.blur.isBlurEnabled
@@ -157,15 +152,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 private val TAB_ROW_VERTICAL_PADDING = 6.dp
-
-/**
- * How far a circular key's halo reaches past its 40dp circle, kept as the row's clip margin so the
- * glow survives the row sliding out. 首页's row carries the same value.
- */
-private val TOP_ROW_HALO = 16.dp
 
 /**
  * The bar material's alpha while the search shows its results. The floor keeps the bar a frosted
@@ -220,6 +208,8 @@ private fun TopicPage(tag: String?, id: String?) {
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val appBarBounds = LocalAppBarBounds.current
+    val currentEntry = LocalCurrentBackStackEntry.current
+    val pageRoute = currentEntry?.route ?: if (tag != null) Route.Topic(tag) else Route.Product(id.orEmpty())
     val scope = rememberCoroutineScope()
 
     val decodedTag = tag?.let { runCatching { Uri.decode(it) }.getOrDefault(it) }
@@ -266,47 +256,13 @@ private fun TopicPage(tag: String?, id: String?) {
     val selected = tabList.indexOfFirst { it.string("page_name") == topic.string("selectedTab") }
     val density = LocalDensity.current
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    // Only the title row collapses. The limit is its own height, so the tab row stays pinned under
-    // the status bar once the title has scrolled away, the way the home header behaves.
-    val topRowHeightPx = with(density) { TopAppBarDefaults.CollapsedHeight.toPx() }
-    val scrolledPx = remember { mutableFloatStateOf(0f) }
     val pageMemory = LocalPageMemory.current
-    val barRestored = remember { mutableStateOf(false) }
-    val scrollBehavior = rememberTopRowScrollBehavior(
-        rememberTopAppBarState(initialHeightOffsetLimit = -topRowHeightPx),
-        scrolledPx,
-    )
+    // Both rows stay pinned: pinning heightOffsetLimit to 0 keeps the nested-scroll connection
+    // from consuming list drags while still tracking contentOffset for the frosted bar material.
+    val scrollBehavior = rememberPageScrollBehavior("topic")
     SideEffect {
-        // The saved state keeps the limit it was created with, so a density change has to reapply it.
-        scrollBehavior.state.heightOffsetLimit = -topRowHeightPx
-        // A page rebuilt for a back gesture gets its saved bar state from nowhere, so the collapse
-        // the user last saw comes from the entry instead. Both are set before the first layout,
-        // otherwise the bar would be drawn expanded and snap shut on the next frame.
-        if (!barRestored.value) {
-            barRestored.value = true
-            pageMemory?.let {
-                scrollBehavior.state.heightOffset = it.barHeightOffset
-                scrollBehavior.state.contentOffset = it.barContentOffset
-            }
-        }
-    }
-    if (pageMemory != null) {
-        LaunchedEffect(scrollBehavior, pageMemory) {
-            snapshotFlow { scrollBehavior.state.heightOffset to scrollBehavior.state.contentOffset }
-                .collect { (height, content) ->
-                    pageMemory.barHeightOffset = height
-                    pageMemory.barContentOffset = content
-                }
-        }
-    }
-    val collapseFraction: () -> Float = remember(scrollBehavior, topRowHeightPx) {
-        {
-            if (topRowHeightPx > 0f) {
-                (-scrollBehavior.state.heightOffset).coerceIn(0f, topRowHeightPx) / topRowHeightPx
-            } else {
-                0f
-            }
-        }
+        scrollBehavior.state.heightOffsetLimit = 0f
+        scrollBehavior.state.heightOffset = 0f
     }
     val backdrop = rememberGlassBackdrop()
     // Search runs in place, the way 首页's and 关注's do: the key in the title row stretches into the
@@ -317,7 +273,7 @@ private fun TopicPage(tag: String?, id: String?) {
         pageParam = if (isTopic) title else topic.string("id"),
         placeholder = "在 $title 中搜索",
     )
-    BindTopRowScrollReset(scrollBehavior, scrolledPx, enabled = !search.expanded)
+    BindTopAppBarScrollReset(scrollBehavior, enabled = !search.expanded)
     val searchFade = search.searchFade
     val resultsFade = search.resultsFade
     val resultScrollState = search.scrollState
@@ -542,11 +498,10 @@ private fun TopicPage(tag: String?, id: String?) {
         topBar = {
             CompositionLocalProvider(LocalBackdrop provides backdrop) {
                 val barContainerColor = COUITheme.colorScheme.surface
-                // The material is measured to the bar and draws its fade past it, the way the home
-                // header does; only the title row collapses.
+                // The material is measured to the bar and draws its fade past it; both rows stay
+                // pinned while scrolling.
                 val materialExtra = AppBarBlurOverlayDefaults.ExtraHeight
                 val materialScrollFraction = remember(
-                    scrolledPx,
                     scrollBehavior,
                     density,
                     searchFade,
@@ -557,14 +512,10 @@ private fun TopicPage(tag: String?, id: String?) {
                         // contentOffset lives in the bar's saved state, so a page rebuilt after a
                         // post detail closes still knows how far its list is scrolled and keeps the
                         // material on instead of dropping back to a bare tab row.
-                        val scrolled = maxOf(
-                            scrolledPx.floatValue,
+                        val ramp = AppBarBlurOverlayDefaults.scrollAlpha(
                             abs(scrollBehavior.state.contentOffset),
-                            // A collapsed bar means content is already under it, so the material must
-                            // stay on even if the scroll counters were reset on the way back.
-                            -scrollBehavior.state.heightOffset,
+                            density,
                         )
-                        val ramp = AppBarBlurOverlayDefaults.scrollAlpha(scrolled, density)
                         val resultRamp = AppBarBlurOverlayDefaults.scrollAlpha(
                             abs(resultScrollState.contentOffset),
                             density,
@@ -609,10 +560,12 @@ private fun TopicPage(tag: String?, id: String?) {
                         // leaving scrollToTopOnTap active consumes taps before they reach the clear button.
                         .scrollToTopOnTap(enabled = !search.expanded || resultsShown)
                         .onGloballyPositioned {
-                            appBarBounds.reportPage(
-                                if (isTopic) Route.Topic(tag.orEmpty()) else Route.Product(id.orEmpty()),
-                                it.positionInRoot().y + it.size.height,
-                            )
+                            if (!preview) {
+                                appBarBounds.reportPage(
+                                    pageRoute,
+                                    it.positionInRoot().y + it.size.height,
+                                )
+                            }
                         },
                     content = {
                         Box(
@@ -652,195 +605,158 @@ private fun TopicPage(tag: String?, id: String?) {
                         CompositionLocalProvider(LocalToolbarBackdropBlurFraction provides activeFraction) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 Spacer(modifier = Modifier.height(statusBar))
-                                // The row keeps its full height and slides out of a box that shrinks
-                                // with the scroll, so the tab row rises into its place instead of
-                                // leaving a gap.
-                                Box(
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .layout { measurable, constraints ->
-                                            val full = TopAppBarDefaults.CollapsedHeight.roundToPx()
-                                            val placeable = measurable.measure(
-                                                constraints.copy(minHeight = full, maxHeight = full),
-                                            )
-                                            val visible = (full * (1f - collapseFraction())).roundToInt()
-                                                .coerceIn(0, full)
-                                            layout(placeable.width, visible) { placeable.placeRelative(0, 0) }
-                                        }
-                                        .graphicsLayer { clip = collapseFraction() > 0f }
-                                        // A circular key's halo reaches past the row's 6dp inset,
-                                        // so the clip keeps a halo-wide margin on every side: the
-                                        // glow stays drawn while the row slides out instead of
-                                        // switching off at its first pixel. 首页's row cuts the same
-                                        // margin.
-                                        .drawWithContent {
-                                            val halo = TOP_ROW_HALO.toPx()
-                                            clipRect(-halo, -halo, size.width + halo, size.height + halo) {
-                                                this@drawWithContent.drawContent()
-                                            }
-                                        },
+                                        .height(TopAppBarDefaults.CollapsedHeight),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(TopAppBarDefaults.CollapsedHeight)
-                                            .graphicsLayer {
-                                                translationY = -topRowHeightPx * collapseFraction()
-                                                alpha = 1f - collapseFraction()
-                                                // The key and the title barely overlap, so the fade
-                                                // lands on each draw instead of an offscreen copy of
-                                                // the row — the strategy 首页's row uses.
-                                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                                    Box(Modifier.fillMaxWidth()) {
+                                        InPlaceSearchBar(
+                                            state = search,
+                                            // While the results are on screen the bar's own material
+                                            // covers them, so the field frosts that sheet.
+                                            backdrop = if (resultsShown) {
+                                                barMaterialBackdrop ?: backdrop
+                                            } else {
+                                                backdrop
                                             },
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Box(Modifier.fillMaxWidth()) {
-                                            InPlaceSearchBar(
-                                                state = search,
-                                                // While the results are on screen the bar's own material
-                                                // covers them, so the field frosts that sheet.
-                                                backdrop = if (resultsShown) {
-                                                    barMaterialBackdrop ?: backdrop
-                                                } else {
-                                                    backdrop
-                                                },
-                                                // A blocked page, or one with nothing to list, has
-                                                // nothing to search: the key goes, the title stays.
-                                                showSearchButton = !isBlocked && tabList.isNotEmpty(),
-                                                overlayAbove = overlayAbove,
-                                                // The key sits between the title and this menu at rest, and
-                                                // the menu leaves with it once the field is over it.
-                                                extraActions = {
-                                                    Box {
-                                                        TopBarIconButton(onClick = { menu = true }) {
-                                                            Icon(COUIIcons.More, contentDescription = "菜单")
-                                                        }
-                                                        // The order this list offers runs one level deeper,
-                                                        // in the same cascading submenu the search's 内容类型
-                                                        // uses: the row carries a chevron and opens its
-                                                        // choices beside the menu.
-                                                        val choices = sortChoices
-                                                        val menuEntries = listOf(
-                                                            DropdownEntry(
-                                                                items = buildList {
-                                                                    add(
-                                                                        DropdownItem(
-                                                                            text = "排序规则",
-                                                                            enabled = choices != null,
-                                                                            children = choices?.labels?.mapIndexed { index, label ->
-                                                                                DropdownItem(
-                                                                                    text = label,
-                                                                                    selected = choices.selected == label,
-                                                                                    onClick = { choices.pick(index) },
-                                                                                )
-                                                                            },
-                                                                        ),
-                                                                    )
-                                                                    productConfigAction?.let { action ->
-                                                                        add(
+                                            // A blocked page, or one with nothing to list, has
+                                            // nothing to search: the key goes, the title stays.
+                                            showSearchButton = !isBlocked && tabList.isNotEmpty(),
+                                            overlayAbove = overlayAbove,
+                                            // The key sits between the title and this menu at rest, and
+                                            // the menu leaves with it once the field is over it.
+                                            extraActions = {
+                                                Box {
+                                                    TopBarIconButton(onClick = { menu = true }) {
+                                                        Icon(COUIIcons.More, contentDescription = "菜单")
+                                                    }
+                                                    // The order this list offers runs one level deeper,
+                                                    // in the same cascading submenu the search's 内容类型
+                                                    // uses: the row carries a chevron and opens its
+                                                    // choices beside the menu.
+                                                    val choices = sortChoices
+                                                    val menuEntries = listOf(
+                                                        DropdownEntry(
+                                                            items = buildList {
+                                                                add(
+                                                                    DropdownItem(
+                                                                        text = "排序规则",
+                                                                        enabled = choices != null,
+                                                                        children = choices?.labels?.mapIndexed { index, label ->
                                                                             DropdownItem(
-                                                                                text = "参数（${productConfigs.size}）",
-                                                                                onClick = action,
-                                                                            ),
-                                                                        )
-                                                                    }
-                                                                    productCompareAction?.let { action ->
-                                                                        add(
-                                                                            DropdownItem(
-                                                                                text = "对比（${comparisons.size}）",
-                                                                                onClick = action,
-                                                                            ),
-                                                                        )
-                                                                    }
-                                                                    relatedUrl?.let { url ->
-                                                                        add(
-                                                                            DropdownItem(
-                                                                                text = "相关话题",
-                                                                                onClick = {
-                                                                                    navigator.push(Route.RelatedTopics(url))
-                                                                                },
-                                                                            ),
-                                                                        )
-                                                                    }
+                                                                                text = label,
+                                                                                selected = choices.selected == label,
+                                                                                onClick = { choices.pick(index) },
+                                                                            )
+                                                                        },
+                                                                    ),
+                                                                )
+                                                                productConfigAction?.let { action ->
                                                                     add(
                                                                         DropdownItem(
-                                                                            text = "复制",
-                                                                            onClick = { context.copyText(shareUrl) },
+                                                                            text = "参数（${productConfigs.size}）",
+                                                                            onClick = action,
                                                                         ),
                                                                     )
+                                                                }
+                                                                productCompareAction?.let { action ->
                                                                     add(
                                                                         DropdownItem(
-                                                                            text = "分享",
-                                                                            onClick = { context.shareText(shareUrl) },
+                                                                            text = "对比（${comparisons.size}）",
+                                                                            onClick = action,
                                                                         ),
                                                                     )
+                                                                }
+                                                                relatedUrl?.let { url ->
                                                                     add(
                                                                         DropdownItem(
-                                                                            text = if (isFollow) "取消关注" else "关注",
-                                                                            onClick = { onFollowClick() },
-                                                                        ),
-                                                                    )
-                                                                    add(
-                                                                        DropdownItem(
-                                                                            text = if (isBlocked) "取消屏蔽" else "屏蔽",
+                                                                            text = "相关话题",
                                                                             onClick = {
-                                                                                if (isBlocked) {
-                                                                                    app.blacklist.unblockTopic(title)
-                                                                                } else {
-                                                                                    app.blacklist.blockTopic(title)
-                                                                                }
-                                                                                isBlocked = !isBlocked
+                                                                                navigator.push(Route.RelatedTopics(url))
                                                                             },
                                                                         ),
                                                                     )
-                                                                },
+                                                                }
+                                                                add(
+                                                                    DropdownItem(
+                                                                        text = "复制",
+                                                                        onClick = { context.copyText(shareUrl) },
+                                                                    ),
+                                                                )
+                                                                add(
+                                                                    DropdownItem(
+                                                                        text = "分享",
+                                                                        onClick = { context.shareText(shareUrl) },
+                                                                    ),
+                                                                )
+                                                                add(
+                                                                    DropdownItem(
+                                                                        text = if (isFollow) "取消关注" else "关注",
+                                                                        onClick = { onFollowClick() },
+                                                                    ),
+                                                                )
+                                                                add(
+                                                                    DropdownItem(
+                                                                        text = if (isBlocked) "取消屏蔽" else "屏蔽",
+                                                                        onClick = {
+                                                                            if (isBlocked) {
+                                                                                app.blacklist.unblockTopic(title)
+                                                                            } else {
+                                                                                app.blacklist.blockTopic(title)
+                                                                            }
+                                                                            isBlocked = !isBlocked
+                                                                        },
+                                                                    ),
+                                                                )
+                                                            },
+                                                        ),
+                                                    )
+                                                    OverlayCascadingListPopup(
+                                                        show = menu,
+                                                        entries = menuEntries,
+                                                        onDismissRequest = { menu = false },
+                                                        alignment = PopupPositionProvider.Align.End,
+                                                    )
+                                                }
+                                            },
+                                        )
+                                        // 首页's bar carries no title of its own: the avatar is
+                                        // laid over the empty title slot instead, and leaves with the
+                                        // field. The back key and the name ride there the same way, so
+                                        // both bars lay out through one component with one set of
+                                        // parameters.
+                                        androidx.compose.animation.AnimatedVisibility(
+                                            visible = !search.expanded,
+                                            modifier = Modifier
+                                                .align(Alignment.CenterStart)
+                                                .fillMaxWidth()
+                                                .padding(start = 16.dp, end = TOP_BAR_ACTIONS_INSET),
+                                            enter = fadeIn(tween(120)),
+                                            exit = fadeOut(tween(120)),
+                                        ) {
+                                            // The bar runs in the system-app density; the title keeps
+                                            // the page's own scale, so it stays the size the row drew
+                                            // before.
+                                            CompositionLocalProvider(LocalDensity provides density) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    BackIcon(navigator)
+                                                    Text(
+                                                        text = title,
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .padding(
+                                                                start = TopAppBarDefaults.NavigationIconGap,
                                                             ),
-                                                        )
-                                                        OverlayCascadingListPopup(
-                                                            show = menu,
-                                                            entries = menuEntries,
-                                                            onDismissRequest = { menu = false },
-                                                            alignment = PopupPositionProvider.Align.End,
-                                                        )
-                                                    }
-                                                },
-                                            )
-                                            // 首页's bar carries no title of its own: the avatar is
-                                            // laid over the empty title slot instead, and leaves with the
-                                            // field. The back key and the name ride there the same way, so
-                                            // both bars lay out through one component with one set of
-                                            // parameters.
-                                            androidx.compose.animation.AnimatedVisibility(
-                                                visible = !search.expanded,
-                                                modifier = Modifier
-                                                    .align(Alignment.CenterStart)
-                                                    .fillMaxWidth()
-                                                    .padding(start = 16.dp, end = TOP_BAR_ACTIONS_INSET),
-                                                enter = fadeIn(tween(120)),
-                                                exit = fadeOut(tween(120)),
-                                            ) {
-                                                // The bar runs in the system-app density; the title keeps
-                                                // the page's own scale, so it stays the size the row drew
-                                                // before.
-                                                CompositionLocalProvider(LocalDensity provides density) {
-                                                    Row(
-                                                        modifier = Modifier.fillMaxWidth(),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                    ) {
-                                                        BackIcon(navigator)
-                                                        Text(
-                                                            text = title,
-                                                            modifier = Modifier
-                                                                .weight(1f)
-                                                                .padding(
-                                                                    start = TopAppBarDefaults.NavigationIconGap,
-                                                                ),
-                                                            fontSize = with(density) { AppBarTitleSize.toSp() },
-                                                            fontWeight = FontWeight.Medium,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis,
-                                                        )
-                                                    }
+                                                        fontSize = with(density) { AppBarTitleSize.toSp() },
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
                                                 }
                                             }
                                         }
