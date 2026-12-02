@@ -161,6 +161,10 @@ fun AppNavHost(
     val appBarBounds = remember { AppBarBounds() }
     val density = LocalDensity.current
     val appBarFadePx = with(density) { AppBarBlurOverlayDefaults.ExtraHeight.toPx() }
+    fun barClearBottom(route: Route): Float {
+        val bottom = appBarBounds.bottomFor(route)
+        return if (bottom > 0f) bottom + appBarFadePx else 0f
+    }
     // Sliding pages wear the display's own corner radius: rounded while they travel, and exactly
     // the display's cut once they land, so the clip never shows at rest. The cut is the display's
     // silhouette, not a circular arc: ColorOS rounds with an Lp superellipse, which sits about 7% of
@@ -183,6 +187,7 @@ fun AppNavHost(
     var gestureRun by remember { mutableStateOf(0) }
     var rootHost by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val leavingEntries = remember { mutableStateListOf<BackStackEntry>() }
+    var lastCardOverlay by remember { mutableStateOf<BackStackEntry?>(null) }
 
     fun resetGesture() {
         gestureEntry = null
@@ -198,6 +203,9 @@ fun AppNavHost(
             resetGesture()
         }
         leavingEntries.forEach { it.fastForwarded = true }
+        lastCardOverlay?.takeIf { it.popped && !navigator.stack.contains(it) }?.let {
+            it.fastForwarded = true
+        }
         if (includeEntering) {
             navigator.stack.lastOrNull()?.let { it.enterFastForward = true }
         }
@@ -284,7 +292,7 @@ fun AppNavHost(
             if (below?.route == Route.Main && !top.returnScrolled && appBarBounds.bottom > 0f) {
                 top.returnScrolled = true
                 scope.launch {
-                    alignCardBelowBar(top.origin) { appBarBounds.bottom + appBarFadePx }
+                    alignCardBelowBar(top.origin) { barClearBottom(Route.Main) }
                 }
             }
             val handedOffImageFlight = (remaining > 0.01f || commitOffset != Offset.Zero) &&
@@ -389,9 +397,12 @@ fun AppNavHost(
             Modifier
                 .fillMaxSize()
                 .background(COUITheme.colorScheme.surface)
-                .onPlaced { rootHost = it }
+                .onPlaced {
+                    rootHost = it
+                    expandOriginVisibility.hostWidthPx = it.size.width.toFloat()
+                }
                 // 非消费式全局输入监听：任意新点击或按下时立刻快进旧动画，不影响滑动穿透与正常点击事件。
-                .pointerInput(Unit) {
+                .pointerInput(expandOriginVisibility) {
                     val touchSlop = viewConfiguration.touchSlop
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -412,8 +423,11 @@ fun AppNavHost(
                                 }
                                 break
                             }
-                            if ((change.position - down.position).getDistance() > touchSlop) {
+                            if (isTap && (change.position - down.position).getDistance() > touchSlop) {
                                 isTap = false
+                            }
+                            if (!isTap) {
+                                settleLeavingCardExpands(leavingEntries, lastCardOverlay, navigator.stack)
                             }
                         }
                     }
@@ -429,7 +443,6 @@ fun AppNavHost(
 
             // 卡片展开/缩回过渡的独立背景子弹簧通道（模糊 + 冷灰蓝 ColorMix 遮罩 + 0.90x 向内缩放）。
             val activeCardOverlay = overlay?.takeIf { it.isCardExpandRoute() }
-            var lastCardOverlay by remember { mutableStateOf<BackStackEntry?>(null) }
             val pendingPoppedCard = lastCardOverlay?.takeIf {
                 it.popped && !it.previewed && !it.fastForwarded && !navigator.stack.contains(it)
             }
@@ -619,14 +632,14 @@ fun AppNavHost(
                     if (popped?.shrinksToOrigin() == true && !popped.returnScrolled) {
                         val covered = navigator.stack.lastOrNull()
                         val origin = popped.origin
-                        val barBottom = covered?.let { appBarBounds.bottomFor(it.route) } ?: 0f
+                        val barBottom = covered?.let { barClearBottom(it.route) } ?: 0f
                         if (covered != null && origin != null && barBottom > 0f) {
                             popped.returnScrolled = true
                             if (covered.route == Route.Main) {
                                 // The main tabs stay composed under the pop, so their list is
                                 // right there to be moved.
                                 scope.launch {
-                                    alignCardBelowBar(origin) { appBarBounds.bottom + appBarFadePx }
+                                    alignCardBelowBar(origin) { barClearBottom(Route.Main) }
                                 }
                             } else {
                                 // A page with its own bar is rebuilt for this return. Its list
@@ -635,12 +648,11 @@ fun AppNavHost(
                                 // row a jump target instead of scrolling after it is on screen.
                                 origin.rowKey?.let { rowKey ->
                                     val cardTop = origin.lastBounds?.top ?: 0f
-                                    val barBottom = appBarBounds.bottomFor(covered.route) + appBarFadePx
                                     val target = origin.listState?.let { list ->
                                         appBarBounds.listScrollTarget(list, cardTop, barBottom)
                                     }
                                     appBarBounds.requestReturn(rowKey, target) {
-                                        appBarBounds.bottomFor(covered.route) + appBarFadePx
+                                        barClearBottom(covered.route)
                                     }
                                 }
                             }
@@ -658,9 +670,7 @@ fun AppNavHost(
                         if (covered != null && origin != null) {
                             scope.launch {
                                 delay(OpenCoverMillis)
-                                alignCardBelowBar(origin) {
-                                    appBarBounds.bottomFor(covered.route) + appBarFadePx
-                                }
+                                alignCardBelowBar(origin) { barClearBottom(covered.route) }
                             }
                         }
                     }
@@ -699,7 +709,7 @@ fun AppNavHost(
                     }
                     // Every page fills the screen, so the default size animation only ever grew the
                     // first page out of a zero-sized box at the top-left corner.
-                    transform.using(null).apply { if (popped != null) targetContentZIndex = -1f }
+                    transform.using(null).apply { targetContentZIndex = targetState?.zIndex ?: 0f }
                 },
                 label = "route",
             ) { entry ->
@@ -887,6 +897,33 @@ fun AppNavHost(
                             }
                         }
                     }
+                    val poppedCardExit = entry.popped && entry.isCardExpandRoute() &&
+                        !entry.previewed && !entry.fastForwarded && !entry.exitSettled
+                    LaunchedEffect(entry, poppedCardExit, expandOriginVisibility) {
+                        if (!poppedCardExit) return@LaunchedEffect
+                        val origin = entry.origin ?: return@LaunchedEffect
+                        var sawLiveOrigin = expandOriginVisibility.resolveLive(origin) != null
+                        while (true) {
+                            withFrameNanos { }
+                            if (entry.previewed || entry.fastForwarded || entry.exitSettled) break
+                            val live = expandOriginVisibility.resolveLive(origin)
+                            if (live != null) {
+                                sawLiveOrigin = true
+                            } else if (sawLiveOrigin) {
+                                // Target card scrolled out of the viewport and recycled; hand over immediately
+                                // instead of freezing a ghost card at stale lastBounds.
+                                entry.exitSettled = true
+                                break
+                            }
+                            if (transition.targetState == EnterExitState.PostExit &&
+                                pageProgress() <= CardExitSettleThreshold &&
+                                pageOffset().getDistance() <= CardExitSettleOffsetPx
+                            ) {
+                                entry.exitSettled = true
+                                break
+                            }
+                        }
+                    }
                     val routeTransition = remember(transition, pageProgress, entryGesture, pageOffset) {
                         RouteTransition(
                             progress = pageProgress,
@@ -914,7 +951,7 @@ fun AppNavHost(
                                         else -> 0f
                                     }
                                     translationX = p * size.width
-                                    alpha = if (entry.popped && entry.fastForwarded) 0f else 1f
+                                    alpha = if (entry.popped && (entry.fastForwarded || entry.exitSettled)) 0f else 1f
                                     if (slides) {
                                         shape = slideShape
                                         clip = true
@@ -1004,6 +1041,8 @@ private val SettledGestureOffset: () -> Offset = { Offset.Zero }
 private const val DragFollowFactor = 0.65f
 private const val MaxPredictiveFlingSpeedDp = 1600f
 private const val MinFlingExitDurationMillis = 260
+private const val CardExitSettleThreshold = 0.003f
+private const val CardExitSettleOffsetPx = 1f
 
 private class PredictiveDragTracker {
     private data class Sample(val timeMs: Long, val pos: Offset)
@@ -1047,7 +1086,7 @@ private suspend fun alignCardBelowBar(origin: ExpandOrigin?, barBottom: () -> Fl
     if (origin == null) return
     val state = origin.listState ?: return
     var moved = 0f
-    repeat(4) {
+    for (pass in 0 until 4) {
         val target = barBottom()
         if (target > 0f) {
             // A covered page is composed again only after the pop; its row gets coordinates back
@@ -1058,11 +1097,17 @@ private suspend fun alignCardBelowBar(origin: ExpandOrigin?, barBottom: () -> Fl
             } else {
                 val delta = target - coordinates.positionInRoot().y
                 if (delta > 0.5f) {
-                    state.scrollBy(-delta)
-                    moved += delta
-                    // One frame for the list to lay out, one for the bar to report its height.
-                    withFrameNanos { }
-                    withFrameNanos { }
+                    val consumed = -state.scrollBy(-delta)
+                    if (consumed > 0.5f) {
+                        moved += consumed
+                        // One frame for the list to lay out, one for the bar to report its height.
+                        withFrameNanos { }
+                        withFrameNanos { }
+                    } else {
+                        break
+                    }
+                } else {
+                    break
                 }
             }
         }
@@ -1231,7 +1276,7 @@ private fun LeavingPage(
     }
     Box(
         Modifier.fillMaxSize().then(
-            if (leaving && !entry.fastForwarded) {
+            if (leaving && !entry.fastForwarded && !entry.exitSettled) {
                 Modifier.drawWithContent { drawLayer(picture) }
             } else {
                 Modifier
@@ -1347,4 +1392,51 @@ private fun Modifier.backRevealCardBackdrop(
         style = CardExpandTransitionDefaults.DimOnlyBackdropStyle,
     )
     BackRevealEffect.None -> this
+}
+
+internal fun shouldSettleCardExitOnScroll(
+    popped: Boolean,
+    isCardExpand: Boolean,
+    previewed: Boolean,
+    fastForwarded: Boolean,
+    exitSettled: Boolean,
+    inStack: Boolean,
+): Boolean =
+    popped && isCardExpand && !previewed && !fastForwarded && !exitSettled && !inStack
+
+/**
+ * Hands leaving card-expand overlays back to the real list item as soon as the user drags to
+ * scroll, so the card scrolls 1:1 beneath the app bar instead of lagging inside [ExpandFrame].
+ */
+internal fun settleLeavingCardExpands(
+    leavingEntries: List<BackStackEntry>,
+    pendingEntry: BackStackEntry?,
+    stack: List<BackStackEntry>,
+) {
+    for (i in leavingEntries.lastIndex downTo 0) {
+        val leaving = leavingEntries[i]
+        if (shouldSettleCardExitOnScroll(
+                popped = leaving.popped,
+                isCardExpand = leaving.isCardExpandRoute(),
+                previewed = leaving.previewed,
+                fastForwarded = leaving.fastForwarded,
+                exitSettled = leaving.exitSettled,
+                inStack = stack.contains(leaving),
+            )
+        ) {
+            leaving.exitSettled = true
+        }
+    }
+    if (pendingEntry != null &&
+        shouldSettleCardExitOnScroll(
+            popped = pendingEntry.popped,
+            isCardExpand = pendingEntry.isCardExpandRoute(),
+            previewed = pendingEntry.previewed,
+            fastForwarded = pendingEntry.fastForwarded,
+            exitSettled = pendingEntry.exitSettled,
+            inStack = stack.contains(pendingEntry),
+        )
+    ) {
+        pendingEntry.exitSettled = true
+    }
 }

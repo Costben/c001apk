@@ -62,6 +62,7 @@ import app.awavenue.c001apk.ui.feed.reply.ReplyTarget
 import app.awavenue.c001apk.ui.nav.LocalAppBarBounds
 import app.awavenue.c001apk.ui.nav.LocalFeedListState
 import app.awavenue.c001apk.ui.nav.LocalNavigator
+import app.awavenue.c001apk.ui.nav.LocalRouteTransition
 import app.awavenue.c001apk.ui.nav.Route
 import app.awavenue.c001apk.ui.nav.expandOrigin
 import app.awavenue.c001apk.ui.nav.rememberExpandOrigin
@@ -164,6 +165,7 @@ fun FeedCard(
     val origin = rememberExpandOrigin(CardDefaults.CornerRadius, CardDefaults.defaultColors().color)
     val listState = LocalFeedListState.current
     val appBarBounds = LocalAppBarBounds.current
+    val preview = LocalRouteTransition.current?.preview == true
     SideEffect {
         origin.listState = listState
         origin.rowKey = feed.id
@@ -175,6 +177,7 @@ fun FeedCard(
     // start. Ask for that position in a SideEffect, which runs before the first layout, so the
     // first frame the user sees is already the final one instead of the old position.
     SideEffect {
+        if (preview) return@SideEffect
         val state = listState ?: return@SideEffect
         val pending = appBarBounds.pendingReturnFor(feed.id) ?: return@SideEffect
         val target = pending.target ?: return@SideEffect
@@ -183,8 +186,8 @@ fun FeedCard(
     }
     // A return without a precomputed target still has to clear the bar; that one has to measure
     // the rebuilt row, so it runs after the first frames.
-    LaunchedEffect(feed.id, listState) {
-        if (listState == null) return@LaunchedEffect
+    LaunchedEffect(feed.id, listState, preview) {
+        if (preview || listState == null) return@LaunchedEffect
         repeat(4) {
             val pending = appBarBounds.pendingReturnFor(feed.id)
             if (pending != null) {

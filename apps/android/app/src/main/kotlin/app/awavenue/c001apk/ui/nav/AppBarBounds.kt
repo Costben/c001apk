@@ -18,7 +18,39 @@ class ReturnLift(
 }
 
 /** A scroll position: the first visible item and how much of it sits above the viewport. */
-class ListScrollTarget(val index: Int, val offset: Int)
+data class ListScrollTarget(val index: Int, val offset: Int)
+
+internal data class VisibleItemSpan(
+    val index: Int,
+    val offset: Int,
+    val size: Int,
+)
+
+internal fun computeListScrollTarget(
+    visibleItems: List<VisibleItemSpan>,
+    cardTop: Float,
+    barBottom: Float,
+): ListScrollTarget? {
+    val needed = barBottom - cardTop
+    if (needed <= 0.5f || visibleItems.isEmpty()) return null
+    val targetOffset = -needed
+    val first = visibleItems.first()
+    if (targetOffset <= first.offset) {
+        return if (first.index == 0) ListScrollTarget(0, 0) else null
+    }
+    for (i in visibleItems.indices) {
+        val item = visibleItems[i]
+        val end = item.offset + item.size
+        if (targetOffset >= item.offset && targetOffset < end) {
+            return ListScrollTarget(item.index, (-(item.offset + needed)).roundToInt().coerceAtLeast(0))
+        }
+        val next = visibleItems.getOrNull(i + 1)
+        if (next != null && targetOffset >= end && targetOffset < next.offset) {
+            return ListScrollTarget(item.index, item.size.coerceAtLeast(0))
+        }
+    }
+    return null
+}
 
 /** A return left unclaimed this long no longer belongs to the page being composed. */
 private const val ReturnLiftTtlMillis = 1500L
@@ -40,9 +72,8 @@ class AppBarBounds {
     /** Index of the tab whose bar is on screen; set by the main screen. */
     var currentTab: Int = 0
 
-    /** The non-tab page whose bar has been measured, and that bar's bottom edge. */
-    private var pageRoute: Route? = null
-    private var pageBottom: Float = 0f
+    /** Per-route bar bottom edge for pushed pages so deeper navigation does not clobber earlier pages. */
+    private val pageBounds = HashMap<Route, Float>()
 
     /**
      * Set when a row is popped back into a page that lost its composition while covered. That
@@ -63,15 +94,14 @@ class AppBarBounds {
      * scroll position, so jumping to this target on its first measure puts the row in place
      * without the visible scroll the page would otherwise do after it is already on screen.
      */
-    fun listScrollTarget(state: LazyListState, cardTop: Float, barBottom: Float): ListScrollTarget? {
-        val needed = barBottom - cardTop
-        if (needed <= 0.5f) return null
-        // The item that will sit at the viewport start once the list moves back by [needed].
-        val hit = state.layoutInfo.visibleItemsInfo.firstOrNull {
-            -needed >= it.offset && -needed < it.offset + it.size
-        } ?: return null
-        return ListScrollTarget(hit.index, (-(hit.offset + needed)).roundToInt().coerceAtLeast(0))
-    }
+    fun listScrollTarget(state: LazyListState, cardTop: Float, barBottom: Float): ListScrollTarget? =
+        computeListScrollTarget(
+            visibleItems = state.layoutInfo.visibleItemsInfo.map {
+                VisibleItemSpan(index = it.index, offset = it.offset, size = it.size)
+            },
+            cardTop = cardTop,
+            barBottom = barBottom,
+        )
 
     fun clearReturn(rowKey: Any) {
         if (pendingReturn?.rowKey == rowKey) pendingReturn = null
@@ -99,7 +129,8 @@ class AppBarBounds {
             }
             val delta = target - coordinates.positionInRoot().y
             if (delta <= 0.5f) return
-            state.scrollBy(-delta)
+            val consumed = -state.scrollBy(-delta)
+            if (consumed <= 0.5f) return
             withFrameNanos { }
         }
     }
@@ -109,10 +140,9 @@ class AppBarBounds {
         if (slot in heights.indices) heights[slot] = bottom
     }
 
-    /** Called by a page with its own bar, e.g. the history list. */
+    /** Called by a page with its own bar, e.g. the history or topic list. */
     fun reportPage(route: Route, bottom: Float) {
-        pageRoute = route
-        pageBottom = bottom
+        if (bottom > 0f) pageBounds[route] = bottom
     }
 
     val bottom: Float
@@ -120,7 +150,7 @@ class AppBarBounds {
 
     /** The bar's bottom edge for [route], in the route host's coordinates; zero when unknown. */
     fun bottomFor(route: Route): Float =
-        if (route == Route.Main) bottom else if (route == pageRoute) pageBottom else 0f
+        if (route == Route.Main) bottom else pageBounds[route] ?: 0f
 }
 
 val LocalAppBarBounds = staticCompositionLocalOf { AppBarBounds() }

@@ -22,6 +22,7 @@ import androidx.lifecycle.ViewModelStoreOwner
 class BackStackEntry internal constructor(
     val route: Route,
     internal val origin: ExpandOrigin? = null,
+    internal val zIndex: Float = 0f,
 ) : ViewModelStoreOwner {
     override val viewModelStore = ViewModelStore()
 
@@ -55,6 +56,13 @@ class BackStackEntry internal constructor(
 
     /** Fast-forwards an ongoing exit transition when the user acts on the underlying screen. */
     internal var fastForwarded by mutableStateOf(false)
+
+    /**
+     * Marks a leaving card-expand route whose shrink frame has visually landed (or whose target
+     * row scrolled off-screen), so it stops overlaying the list and unhides the real card while
+     * the underlying backdrop finishes settling smoothly.
+     */
+    internal var exitSettled by mutableStateOf(false)
 
     /** Fast-forwards an ongoing enter expansion when the user taps before it settles. */
     internal var enterFastForward by mutableStateOf(false)
@@ -127,6 +135,10 @@ class BackStackEntry internal constructor(
 class Navigator {
     val stack: SnapshotStateList<BackStackEntry> = mutableStateListOf(BackStackEntry(Route.Main))
 
+    private var nextZIndex = 1f
+
+    private fun allocateZIndex(): Float = nextZIndex++
+
     /** Timestamp of the most recent pop, used to debounce rapid repeated back gestures. */
     var lastPopTime: Long = 0L
         private set
@@ -155,7 +167,7 @@ class Navigator {
     fun push(route: Route, origin: ExpandOrigin? = null) {
         onBeforeNavigate?.invoke()
         if (route is Route.Feed) trimReadingStack()
-        stack.add(BackStackEntry(route, origin))
+        stack.add(BackStackEntry(route, origin, zIndex = allocateZIndex()))
     }
 
     /**
@@ -176,11 +188,11 @@ class Navigator {
         onBeforeNavigate?.invoke()
         if (stack.size > 1) {
             val old = stack[stack.lastIndex]
-            stack[stack.lastIndex] = BackStackEntry(route)
+            stack[stack.lastIndex] = BackStackEntry(route, zIndex = allocateZIndex())
             old.remove()
         } else {
             if (route is Route.Feed) trimReadingStack()
-            stack.add(BackStackEntry(route))
+            stack.add(BackStackEntry(route, zIndex = allocateZIndex()))
         }
     }
 
