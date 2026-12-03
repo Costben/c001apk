@@ -2,7 +2,6 @@ package app.awavenue.c001apk.ui.app
 
 import android.text.format.Formatter
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,8 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,11 +51,10 @@ import app.awavenue.c001apk.platform.InstalledApp
 import app.awavenue.c001apk.platform.ObservePackageInstallEvents
 import app.awavenue.c001apk.platform.installedApp
 import app.awavenue.c001apk.ui.LocalApp
+import app.awavenue.c001apk.ui.common.AppBarTitleSize
 import app.awavenue.c001apk.ui.common.AppFloatingActionButton
 import app.awavenue.c001apk.ui.common.AppPullToRefresh
 import app.awavenue.c001apk.ui.common.NetworkImage
-import app.awavenue.c001apk.ui.common.PinnedHeader
-import app.awavenue.c001apk.ui.common.appTabRowColors
 import app.awavenue.c001apk.ui.common.copyText
 import app.awavenue.c001apk.ui.common.fromToday
 import app.awavenue.c001apk.ui.common.glassSource
@@ -80,21 +79,24 @@ import app.awavenue.c001apk.ui.nav.rememberPageListState
 import app.awavenue.c001apk.ui.nav.rememberPageScrollBehavior
 import app.awavenue.c001apk.ui.theme.CappedChromeFontDensity
 import io.github.suqi8.coui.kmp.basic.BindScrollToTop
+import io.github.suqi8.coui.kmp.basic.BindTopAppBarScrollReset
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.DropdownItem
 import io.github.suqi8.coui.kmp.basic.DropdownImpl
 import io.github.suqi8.coui.kmp.basic.EmptyState
-import io.github.suqi8.coui.kmp.basic.HorizontalDivider
 import io.github.suqi8.coui.kmp.basic.Icon
 import app.awavenue.c001apk.ui.common.TopBarIconButton
 import io.github.suqi8.coui.kmp.basic.InfiniteProgressIndicator
 import io.github.suqi8.coui.kmp.basic.ListPopupColumn
 import io.github.suqi8.coui.kmp.basic.PopupPositionProvider
 import io.github.suqi8.coui.kmp.basic.Scaffold
-import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
+import io.github.suqi8.coui.kmp.basic.TabRowDefaults
 import io.github.suqi8.coui.kmp.basic.TabRowWithContour
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextButton
+import io.github.suqi8.coui.kmp.basic.TopAppBarDefaults
+import io.github.suqi8.coui.kmp.basic.TwoRowTopAppBar
+import io.github.suqi8.coui.kmp.basic.TwoRowTopAppBarDefaults
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Add
@@ -110,6 +112,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
+
+private const val MATERIAL_MIN_ALPHA = 0.55f
 
 private enum class AppCommentTab(val label: String) {
     Reply("最近回复"),
@@ -132,6 +137,11 @@ fun ApkScreen(packageName: String) {
     val scope = rememberCoroutineScope()
     val backdrop = rememberGlassBackdrop()
     val scrollBehavior = rememberPageScrollBehavior("apk")
+    SideEffect {
+        scrollBehavior.state.heightOffsetLimit = 0f
+        scrollBehavior.state.heightOffset = 0f
+    }
+    BindTopAppBarScrollReset(scrollBehavior)
     val listState = rememberPageListState("apk")
     BindScrollToTop(listState)
 
@@ -204,10 +214,6 @@ fun ApkScreen(packageName: String) {
         }.distinctUntilChanged().filter { it }.collect { current.loadMore() }
     }
 
-    val scrolledPastHeader by remember {
-        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 50 }
-    }
-
     fun onFollowClick() {
         if (!app.session.isLogin) return
         val followed = isFollow
@@ -242,67 +248,119 @@ fun ApkScreen(packageName: String) {
         edgeToEdge = true,
         modifier = Modifier.fillMaxSize(),
         topBar = {
+            val density = LocalDensity.current
+            val materialScrollFraction = remember(scrollBehavior, density) {
+                {
+                    val ramp = TwoRowTopAppBarDefaults.scrollAlpha(
+                        abs(scrollBehavior.state.contentOffset),
+                        density,
+                    )
+                    MATERIAL_MIN_ALPHA + (1f - MATERIAL_MIN_ALPHA) * ramp
+                }
+            }
             CompositionLocalProvider(LocalBackdrop provides backdrop) {
-                SmallTopAppBar(
-                    title = if (scrolledPastHeader) appName else "",
-                    gradientGlass = true,
-                    scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
-                            Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
-                        }
-                    },
-                    actions = {
-                        if (detail != null) {
-                            if (commentsOpen) {
-                                TopBarIconButton(
-                                    onClick = rememberHapticClick {
-                                        navigator.push(
-                                            Route.Search(title = appName, pageType = "apk", pageParam = id),
-                                        )
-                                    },
-                                ) {
-                                    Icon(COUIIcons.Search, contentDescription = "搜索")
+                TwoRowTopAppBar(
+                    modifier = Modifier.fillMaxWidth(),
+                    firstRowHeight = TwoRowTopAppBarDefaults.FirstRowHeight,
+                    secondRowHeight = TabRowDefaults.TabRowWithContourHeight,
+                    containerColor = COUITheme.colorScheme.surface,
+                    backdrop = backdrop,
+                    platformRenderer = false,
+                    scrollFraction = materialScrollFraction,
+                    secondRow = if (commentsOpen) {
+                        {
+                            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                                CappedChromeFontDensity {
+                                    TabRowWithContour(
+                                        tabs = AppCommentTab.entries.map { it.label },
+                                        selectedTabIndex = tab.ordinal,
+                                        onTabSelected = { tab = AppCommentTab.entries[it] },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        minWidth = 44.dp,
+                                        segmentPadding = 8.dp,
+                                        backdrop = backdrop,
+                                    )
                                 }
                             }
-                            Box {
-                                TopBarIconButton(onClick = rememberHapticClick { menu = true }) {
-                                    Icon(COUIIcons.More, contentDescription = "菜单")
+                        }
+                    } else {
+                        null
+                    },
+                    firstRow = {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = TopAppBarDefaults.NavigationIconPadding,
+                                    end = TopAppBarDefaults.ActionIconPadding,
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
+                                Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                            }
+                            Text(
+                                text = appName.ifEmpty { localApp?.appName.orEmpty() },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = TopAppBarDefaults.NavigationIconGap),
+                                fontSize = with(density) { AppBarTitleSize.toSp() },
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (detail != null) {
+                                if (commentsOpen) {
+                                    TopBarIconButton(
+                                        onClick = rememberHapticClick {
+                                            navigator.push(
+                                                Route.Search(title = appName, pageType = "apk", pageParam = id),
+                                            )
+                                        },
+                                    ) {
+                                        Icon(COUIIcons.Search, contentDescription = "搜索")
+                                    }
+                                    Spacer(Modifier.width(TopAppBarDefaults.ActionMenuItemSpacing))
                                 }
-                                OverlayListPopup(
-                                    show = menu,
-                                    alignment = PopupPositionProvider.Align.End,
-                                    onDismissRequest = { menu = false },
-                                ) {
-                                    ListPopupColumn {
-                                        val entries = buildList {
-                                            add("复制" to { context.copyText(Protocol.shareLink("apk", id)) })
-                                            add("分享" to { context.shareText(Protocol.shareLink("apk", id)) })
-                                            add((if (isFollow) "取消关注" else "关注") to { onFollowClick() })
-                                            add(
-                                                (if (isBlocked) "取消屏蔽" else "屏蔽") to {
-                                                    if (isBlocked) {
-                                                        app.blacklist.unblockTopic(appName)
-                                                    } else {
-                                                        app.blacklist.blockTopic(appName)
-                                                    }
-                                                    isBlocked = !isBlocked
-                                                },
-                                            )
-                                        }
-                                        entries.forEachIndexed { index, entry ->
-                                            DropdownImpl(
-                                                item = DropdownItem(text = entry.first),
-                                                optionSize = entries.size,
-                                                isSelected = false,
-                                                index = index,
-                                                groupKey = "apk-menu",
-                                                role = Role.Button,
-                                                onSelectedIndexChange = {
-                                                    menu = false
-                                                    entry.second()
-                                                },
-                                            )
+                                Box {
+                                    TopBarIconButton(onClick = rememberHapticClick { menu = true }) {
+                                        Icon(COUIIcons.More, contentDescription = "菜单")
+                                    }
+                                    OverlayListPopup(
+                                        show = menu,
+                                        alignment = PopupPositionProvider.Align.End,
+                                        onDismissRequest = { menu = false },
+                                    ) {
+                                        ListPopupColumn {
+                                            val entries = buildList {
+                                                add("复制" to { context.copyText(Protocol.shareLink("apk", id)) })
+                                                add("分享" to { context.shareText(Protocol.shareLink("apk", id)) })
+                                                add((if (isFollow) "取消关注" else "关注") to { onFollowClick() })
+                                                add(
+                                                    (if (isBlocked) "取消屏蔽" else "屏蔽") to {
+                                                        if (isBlocked) {
+                                                            app.blacklist.unblockTopic(appName)
+                                                        } else {
+                                                            app.blacklist.blockTopic(appName)
+                                                        }
+                                                        isBlocked = !isBlocked
+                                                    },
+                                                )
+                                            }
+                                            entries.forEachIndexed { index, entry ->
+                                                DropdownImpl(
+                                                    item = DropdownItem(text = entry.first),
+                                                    optionSize = entries.size,
+                                                    isSelected = false,
+                                                    index = index,
+                                                    groupKey = "apk-menu",
+                                                    role = Role.Button,
+                                                    onSelectedIndexChange = {
+                                                        menu = false
+                                                        entry.second()
+                                                    },
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -363,7 +421,7 @@ fun ApkScreen(packageName: String) {
                             .overScrollVertical()
                             .nestedScroll(scrollBehavior.nestedScrollConnection),
                         contentPadding = PaddingValues(
-                            top = innerPadding.calculateTopPadding(),
+                            top = innerPadding.calculateTopPadding() + 12.dp,
                             bottom = innerPadding.calculateBottomPadding() + 16.dp,
                         ),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -377,13 +435,6 @@ fun ApkScreen(packageName: String) {
                                     navigator.push(Route.ImageView(listOf(current.logo)))
                                 },
                                 onDownload = { onDownloadClick() },
-                            )
-                        }
-                        item(key = "comments", contentType = "comments") {
-                            CommentHeader(
-                                commentsOpen = commentsOpen,
-                                tab = tab,
-                                onTabSelected = { tab = it },
                             )
                         }
                         when {
@@ -426,13 +477,6 @@ fun ApkScreen(packageName: String) {
                         }
                     }
                 }
-                PinnedHeader(
-                    listState = listState,
-                    headerIndex = 1,
-                    topInset = innerPadding.calculateTopPadding(),
-                ) {
-                    CommentHeader(commentsOpen = commentsOpen, tab = tab, onTabSelected = { tab = it })
-                }
             }
         }
     }
@@ -453,30 +497,6 @@ fun ApkScreen(packageName: String) {
     }
 }
 
-/** The divider-and-tabs header above the comment list; drawn in the list and again pinned under the bar. */
-@Composable
-private fun CommentHeader(
-    commentsOpen: Boolean,
-    tab: AppCommentTab,
-    onTabSelected: (AppCommentTab) -> Unit,
-) {
-    Column(Modifier.fillMaxWidth().background(COUITheme.colorScheme.surface)) {
-        HorizontalDivider()
-        if (commentsOpen) {
-            CappedChromeFontDensity {
-                TabRowWithContour(
-                    tabs = AppCommentTab.entries.map { it.label },
-                    selectedTabIndex = tab.ordinal,
-                    onTabSelected = { onTabSelected(AppCommentTab.entries[it]) },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
-                    colors = appTabRowColors(),
-                )
-            }
-        }
-        HorizontalDivider()
-    }
-}
-
 @Composable
 private fun LocalApkFallback(
     app: InstalledApp,
@@ -493,7 +513,7 @@ private fun LocalApkFallback(
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(12.dp)) {
+        Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp), insideMargin = PaddingValues(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (icon != null) {
                     Image(
@@ -581,7 +601,7 @@ private fun ApkHeader(
     } else {
         "版本: $remoteVersion"
     }
-    Card(Modifier.fillMaxWidth(), insideMargin = PaddingValues(12.dp)) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp), insideMargin = PaddingValues(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             NetworkImage(
                 app.logo,
