@@ -33,4 +33,7 @@ object Protocol {
     const val URL_SOURCE_CODE = "https://github.com/$REPOSITORY"
     const val URL_UPSTREAM = "https://github.com/bggRGjQaUbCoE/c001apk-flutter"
     const val URL_COUI = "https://github.com/Costben/coui17"
+    /** 更新频道与讨论群（Telegram）。 */
+    const val URL_TELEGRAM_CHANNEL = "https://t.me/coui_unofficial_release"
+    const val URL_TELEGRAM_GROUP = "https://t.me/coui_unofficial"
 }

@@ -42,6 +42,7 @@ import app.awavenue.c001apk.data.DarkMode
 import app.awavenue.c001apk.data.HapticStrength
 import app.awavenue.c001apk.data.HistoryCardMode
 import app.awavenue.c001apk.data.ImageBrowseQuality
+import app.awavenue.c001apk.data.Protocol
 import app.awavenue.c001apk.data.SeedColors
 import app.awavenue.c001apk.data.UpdateResult
 import app.awavenue.c001apk.model.ContentFilterPreferences
@@ -49,6 +50,7 @@ import app.awavenue.c001apk.ui.LocalApp
 import app.awavenue.c001apk.ui.common.AppIcons
 import app.awavenue.c001apk.ui.common.appDialogButtonColors
 import app.awavenue.c001apk.ui.common.glassSource
+import app.awavenue.c001apk.ui.common.openBrowser
 import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
 import app.awavenue.c001apk.ui.common.rememberHapticClick
 import app.awavenue.c001apk.ui.common.toast
@@ -708,6 +710,20 @@ fun SettingsScreen() {
                             startAction = { PreferenceStartIcon(COUIIcons.ContactsCircle) },
                             cardListPosition = CardListPosition.Head,
                             onClick = rememberHapticClick { navigator.push(Route.Accounts) },
+                        )
+                        ArrowPreference(
+                            title = "更新频道",
+                            summary = Protocol.URL_TELEGRAM_CHANNEL,
+                            startAction = { PreferenceStartIcon(COUIIcons.Link) },
+                            cardListPosition = CardListPosition.Middle,
+                            onClick = rememberHapticClick { context.openBrowser(Protocol.URL_TELEGRAM_CHANNEL) },
+                        )
+                        ArrowPreference(
+                            title = "讨论群",
+                            summary = Protocol.URL_TELEGRAM_GROUP,
+                            startAction = { PreferenceStartIcon(COUIIcons.Contacts) },
+                            cardListPosition = CardListPosition.Middle,
+                            onClick = rememberHapticClick { context.openBrowser(Protocol.URL_TELEGRAM_GROUP) },
                         )
                         ArrowPreference(
                             title = "关于",
