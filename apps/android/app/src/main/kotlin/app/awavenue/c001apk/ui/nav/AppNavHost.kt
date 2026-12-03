@@ -274,8 +274,14 @@ fun AppNavHost(
         gestureOffset = Offset.Zero
         var committed = false
         try {
+            // 手势结束时系统会补一个进度为 1 的终止事件；直接跟随会在一帧内把画面压到终点，
+            // 收尾时已没有可动画的剩余距离，看起来就是「点了返回、画面直接消失」。
+            // 因此终止事件不跟随，保留最后一次真实进度，把剩下的距离交给收场动画补完。
             progress.collect { event ->
-                gestureProgress = 1f - event.progress
+                val value = (1f - event.progress).coerceIn(0f, 1f)
+                if (value > 0.02f) {
+                    gestureProgress = value
+                }
                 if (dragTracker != null) {
                     gestureOffset = dragTracker.record(event) * DragFollowFactor
                 }
@@ -1091,10 +1097,35 @@ fun AppNavHost(
                             }
                         }
                     }
-                    val pageOffset: () -> Offset = remember(entry, entryGestureOffset) {
+                    val commitOffsetAnim = remember(entry) { Animatable(Offset.Zero, Offset.VectorConverter) }
+                    var commitOffsetSnapped by remember(entry) { mutableStateOf(false) }
+                    LaunchedEffect(entry.popped, entry.fastForwarded) {
+                        if (!entry.popped) return@LaunchedEffect
+                        if (entry.previewed || entry.fastForwarded) {
+                            commitOffsetAnim.snapTo(Offset.Zero)
+                            commitOffsetSnapped = true
+                            return@LaunchedEffect
+                        }
+                        commitOffsetAnim.snapTo(entry.exitStartOffset)
+                        commitOffsetSnapped = true
+                        if (entry.exitStartOffset != Offset.Zero || entry.exitStartVelocity != Offset.Zero) {
+                            commitOffsetAnim.animateTo(
+                                targetValue = Offset.Zero,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = 700f,
+                                    visibilityThreshold = Offset(0.5f, 0.5f),
+                                ),
+                                initialVelocity = entry.exitStartVelocity,
+                            )
+                        }
+                    }
+                    val pageOffset: () -> Offset = remember(entry, entryGestureOffset, commitOffsetAnim) {
                         {
                             when {
                                 entry.previewed || (entry.popped && entry.fastForwarded) -> Offset.Zero
+                                entry.popped ->
+                                    if (commitOffsetSnapped) commitOffsetAnim.value else entry.exitStartOffset
                                 else -> entryGestureOffset()
                             }
                         }

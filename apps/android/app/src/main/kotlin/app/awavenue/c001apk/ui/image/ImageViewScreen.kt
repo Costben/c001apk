@@ -455,6 +455,9 @@ fun ImageViewScreen(images: List<String>, initialPage: Int) {
         remember(images, pagerState, origins, frame, density, squircleEnabled, progress) {
             handler@{ remaining, offset, velocity, onPop ->
                 if (frame.dismiss.active) return@handler false
+                // 放大态不交给顶部飞行层：飞行层拿到的是放大后截下的可见视口，缩不回整幅原图。
+                // 留给导航的退场进度驱动本页，缩放与平移随进度一起回落到缩略图。
+                if (frame.zoomed) return@handler false
                 val url = images.getOrNull(pagerState.currentPage)
                 launchBackExitFlight(
                     remaining = minOf(remaining, progress()),
@@ -1377,12 +1380,15 @@ private fun ZoomablePage(
                                     settle()
                                 } else {
                                     val host = frame.host
-                                    val liveThumb = if (host != null && !frame.zoomed) {
+                                    // 放大态也要拿缩略图当落点，否则退场只剩原地淡出。
+                                    // 放大时可见窗口不是静止窗口，长图矩形映射会跳，但本页长图本来就按可见视口收，
+                                    // 普通图按静止尺寸收，缩放在内层随进度回落。
+                                    val liveThumb = if (host != null) {
                                         origins.boundsOf(url, host, density.density)?.also { frame.thumbs[url] = it }
                                     } else {
                                         null
                                     }
-                                    val thumb = liveThumb ?: url.takeIf { !frame.zoomed }?.let { frame.thumbs[it] }
+                                    val thumb = liveThumb ?: frame.thumbs[url]
                                     openFrame(
                                         progress = p,
                                         thumb = thumb,
@@ -1419,10 +1425,27 @@ private fun ZoomablePage(
                         },
                     )
                     .graphicsLayer {
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = baseOffset.x
-                        translationY = baseOffset.y
+                        // 从放大态进出场时，缩放与平移跟着进度回落到静止态：
+                        // 退场才能整幅「缩回缩略图」，而不是放大画面原地淡出。
+                        val p = progress()
+                        val zoomFade = if (p >= 1f) 1f else p
+                        if (zoomFade < 1f && scale > 1f + ZoomEpsilon) {
+                            // 长图静止时顶部对齐，回落目标是静止位而不是原点，避免中途跳到图片中段。
+                            val restTranslation = if (box != IntSize.Zero && effectiveAspect != null) {
+                                restPosition()
+                            } else {
+                                Offset.Zero
+                            }
+                            scaleX = lerp(1f, scale, zoomFade)
+                            scaleY = scaleX
+                            translationX = lerp(restTranslation.x, baseOffset.x, zoomFade)
+                            translationY = lerp(restTranslation.y, baseOffset.y, zoomFade)
+                        } else {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = baseOffset.x
+                            translationY = baseOffset.y
+                        }
                     },
             ) {
                 val resting = if (rest.height > box.height + 0.5f) {
