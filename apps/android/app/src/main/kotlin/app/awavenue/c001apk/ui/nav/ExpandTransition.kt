@@ -203,22 +203,27 @@ internal class ExpandOriginVisibility(
         return liveOrigins[OriginSlot(page, key)]?.takeIf { it.isAvailable }
     }
 
-    fun isHidden(origin: ExpandOrigin, currentEntry: BackStackEntry?): Boolean {
-        val pane = paneEntry()
-        for (i in stack.lastIndex downTo 1) {
-            val entry = stack[i]
-            if (entry === pane || entry === currentEntry) continue
-            val activeOrigin = entry.origin ?: continue
-            if (matches(activeOrigin, origin) && canDrawExitCard(activeOrigin, origin)) return true
+    fun isReferenced(origin: ExpandOrigin, currentEntry: BackStackEntry?): Boolean =
+        hasActiveOriginMatch(
+            stack = stack,
+            leavingEntries = leavingEntries,
+            pane = paneEntry(),
+            currentEntry = currentEntry,
+        ) { entry ->
+            val activeOrigin = entry.origin
+            activeOrigin != null && matches(activeOrigin, origin)
         }
-        for (i in leavingEntries.lastIndex downTo 0) {
-            val entry = leavingEntries[i]
-            if (entry === currentEntry || entry.fastForwarded || entry.previewed || entry.exitSettled) continue
-            val leaving = entry.origin ?: continue
-            if (matches(leaving, origin) && canDrawExitCard(leaving, origin)) return true
+
+    fun isHidden(origin: ExpandOrigin, currentEntry: BackStackEntry?): Boolean =
+        hasActiveOriginMatch(
+            stack = stack,
+            leavingEntries = leavingEntries,
+            pane = paneEntry(),
+            currentEntry = currentEntry,
+        ) { entry ->
+            val activeOrigin = entry.origin
+            activeOrigin != null && matches(activeOrigin, origin) && canDrawExitCard(activeOrigin, origin)
         }
-        return false
-    }
 
     private fun canDrawExitCard(leaving: ExpandOrigin, candidate: ExpandOrigin): Boolean {
         val hasSource = candidate.hasDrawableLayer() || leaving.hasDrawableLayer() || leaving.picture != null
@@ -247,8 +252,46 @@ internal class ExpandOriginVisibility(
         val key = active.rowKey
         // The same post can be listed on another page (the author's profile shows the one whose
         // detail is stacked above); only the row of the page the origin was taken from may hide.
-        return key != null && key == candidate.rowKey && active.page === candidate.page
+        return matchesOriginSlot(
+            sameInstance = false,
+            activePage = active.page,
+            candidatePage = candidate.page,
+            activeRowKey = key,
+            candidateRowKey = candidate.rowKey,
+        )
     }
+}
+
+internal inline fun hasActiveOriginMatch(
+    stack: List<BackStackEntry>,
+    leavingEntries: List<BackStackEntry>,
+    pane: BackStackEntry?,
+    currentEntry: BackStackEntry?,
+    predicate: (BackStackEntry) -> Boolean,
+): Boolean {
+    for (i in stack.lastIndex downTo 1) {
+        val entry = stack[i]
+        if (entry === pane || entry === currentEntry) continue
+        if (predicate(entry)) return true
+    }
+    for (i in leavingEntries.lastIndex downTo 0) {
+        val entry = leavingEntries[i]
+        if (entry === currentEntry || entry.fastForwarded || entry.previewed || entry.exitSettled) continue
+        if (predicate(entry)) return true
+    }
+    return false
+}
+
+internal fun matchesOriginSlot(
+    sameInstance: Boolean,
+    activePage: BackStackEntry?,
+    candidatePage: BackStackEntry?,
+    activeRowKey: Any?,
+    candidateRowKey: Any?,
+): Boolean {
+    if (sameInstance) return true
+    if (activePage?.route == Route.Main) return false
+    return activeRowKey != null && activeRowKey == candidateRowKey && activePage === candidatePage
 }
 
 internal val LocalExpandOriginVisibility = staticCompositionLocalOf<ExpandOriginVisibility?> { null }
@@ -276,13 +319,14 @@ fun Modifier.expandOrigin(origin: ExpandOrigin): Modifier {
         if (!preview) visibility?.register(origin)
     }
         .drawWithContent {
-            // 始终把原卡片内容录制进 origin.layer，确保底层隐藏时不破坏展开/缩回帧自身的画面。
+            // 仅在卡片正处于或即将处于展开/缩回过渡时才录制 origin.layer，避免静止列表页为每张可见卡片常驻离屏缓存。
             val hasSize = size.width > 0f && size.height > 0f
-            if (hasSize) {
+            val referenced = visibility?.isReferenced(origin, currentEntry) == true
+            if (referenced && hasSize) {
                 origin.layer.record { this@drawWithContent.drawContent() }
             }
             if (visibility?.isHidden(origin, currentEntry) != true) {
-                if (hasSize) drawLayer(origin.layer) else drawContent()
+                if (referenced && hasSize) drawLayer(origin.layer) else drawContent()
             }
         }
 }

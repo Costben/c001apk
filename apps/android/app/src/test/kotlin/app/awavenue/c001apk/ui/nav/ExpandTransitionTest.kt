@@ -1,5 +1,7 @@
 package app.awavenue.c001apk.ui.nav
 
+import androidx.compose.ui.geometry.Size
+import app.awavenue.c001apk.ui.image.restSize
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -316,6 +318,280 @@ class ExpandTransitionTest {
                 visibleItems = listOf(VisibleItemSpan(index = 2, offset = -40, size = 200)),
                 cardTop = 180f,
                 barBottom = 300f,
+            ),
+        )
+    }
+
+    @Test
+    fun resolveNavLayersSplitsImageOverlayFromUnderlyingRoutes() {
+        val main = BackStackEntry(Route.Main, zIndex = 0f)
+        val topic = BackStackEntry(Route.Topic("今日热点"), zIndex = 1f)
+        val feed = BackStackEntry(Route.Feed("123"), zIndex = 2f)
+        val image = BackStackEntry(Route.ImageView(listOf("https://example.com/a.jpg")), zIndex = 3f)
+
+        assertEquals(
+            NavLayers(imageOverlay = null, paneEntry = null, pageOverlay = null),
+            resolveNavLayers(listOf(main), wide = false),
+        )
+        assertEquals(
+            NavLayers(imageOverlay = image, paneEntry = null, pageOverlay = null),
+            resolveNavLayers(listOf(main, image), wide = false),
+        )
+        assertEquals(
+            NavLayers(imageOverlay = image, paneEntry = null, pageOverlay = topic),
+            resolveNavLayers(listOf(main, topic, image), wide = false),
+        )
+        assertEquals(
+            NavLayers(imageOverlay = image, paneEntry = null, pageOverlay = topic),
+            resolveNavLayers(listOf(main, topic, image), wide = true),
+        )
+        assertEquals(
+            NavLayers(imageOverlay = image, paneEntry = feed, pageOverlay = null),
+            resolveNavLayers(listOf(main, feed, image), wide = true),
+        )
+        assertEquals(
+            NavLayers(imageOverlay = image, paneEntry = null, pageOverlay = feed),
+            resolveNavLayers(listOf(main, feed, image), wide = false),
+        )
+        assertEquals(
+            NavLayers(imageOverlay = null, paneEntry = null, pageOverlay = feed),
+            resolveNavLayers(listOf(main, topic, image, feed), wide = false),
+        )
+        assertEquals(
+            NavLayers(imageOverlay = null, paneEntry = feed, pageOverlay = null),
+            resolveNavLayers(listOf(main, topic, image, feed), wide = true),
+        )
+    }
+
+    @Test
+    fun hasActiveOriginMatchAndSlotRespectActiveAndSettledStates() {
+        val main = BackStackEntry(Route.Main, zIndex = 0f)
+        val topic = BackStackEntry(Route.Topic("今日热点"), zIndex = 1f)
+        val feedFromTopic = BackStackEntry(Route.Feed("100"), zIndex = 2f)
+
+        assertFalse(
+            hasActiveOriginMatch(
+                stack = listOf(main, topic),
+                leavingEntries = emptyList(),
+                pane = null,
+                currentEntry = topic,
+            ) { it === feedFromTopic },
+        )
+        assertTrue(
+            hasActiveOriginMatch(
+                stack = listOf(main, topic, feedFromTopic),
+                leavingEntries = emptyList(),
+                pane = null,
+                currentEntry = topic,
+            ) { it === feedFromTopic },
+        )
+        assertFalse(
+            hasActiveOriginMatch(
+                stack = listOf(main, topic, feedFromTopic),
+                leavingEntries = emptyList(),
+                pane = feedFromTopic,
+                currentEntry = topic,
+            ) { it === feedFromTopic },
+        )
+
+        val leaving = BackStackEntry(Route.Feed("101"), zIndex = 3f).apply { popped = true }
+        assertTrue(
+            hasActiveOriginMatch(
+                stack = listOf(main, topic),
+                leavingEntries = listOf(leaving),
+                pane = null,
+                currentEntry = topic,
+            ) { it === leaving },
+        )
+
+        leaving.exitSettled = true
+        assertFalse(
+            hasActiveOriginMatch(
+                stack = listOf(main, topic),
+                leavingEntries = listOf(leaving),
+                pane = null,
+                currentEntry = topic,
+            ) { it === leaving },
+        )
+
+        val fastForwarded = BackStackEntry(Route.Feed("102"), zIndex = 4f).apply { fastForwarded = true }
+        val previewed = BackStackEntry(Route.Feed("103"), zIndex = 5f).apply { previewed = true }
+        assertFalse(
+            hasActiveOriginMatch(
+                stack = listOf(main, topic),
+                leavingEntries = listOf(fastForwarded, previewed),
+                pane = null,
+                currentEntry = topic,
+            ) { true },
+        )
+
+        assertTrue(matchesOriginSlot(true, null, null, null, null))
+        assertFalse(matchesOriginSlot(false, main, main, "row-1", "row-1"))
+        assertTrue(matchesOriginSlot(false, topic, topic, "row-1", "row-1"))
+        assertFalse(matchesOriginSlot(false, topic, feedFromTopic, "row-1", "row-1"))
+        assertFalse(matchesOriginSlot(false, topic, topic, null, null))
+    }
+
+    @Test
+    fun restSizeGuardsInvalidAndZeroDimensions() {
+        assertEquals(Size.Zero, restSize(0f, 1000f, 1.5f))
+        assertEquals(Size.Zero, restSize(1080f, 0f, 1.5f))
+        assertEquals(Size.Zero, restSize(1080f, 2400f, 0f))
+        assertEquals(Size.Zero, restSize(1080f, 2400f, Float.NaN))
+        assertEquals(Size.Zero, restSize(1080f, 2400f, -0.5f))
+
+        assertEquals(Size(1080f, 1080f), restSize(1080f, 2400f, 1f))
+        assertEquals(Size(1080f, 5400f), restSize(1080f, 2400f, 0.2f))
+    }
+
+    @Test
+    fun isMainScreenOccludedCoversOnlySettledOpaqueOverlay() {
+        val topic = BackStackEntry(Route.Topic("今日热点"), zIndex = 1f)
+        val feedPane = BackStackEntry(Route.Feed("123"), zIndex = 1f)
+
+        // Home only or ImageView directly on Home never occludes MainScreen.
+        assertFalse(
+            isMainScreenOccluded(
+                paneEntry = null,
+                activePage = null,
+                stackSize = 1,
+                gestureEntry = null,
+                revealing = false,
+                hasLeavingSlide = false,
+                hasLeavingCardExpand = false,
+                cardBackdropTailOnMain = false,
+            ),
+        )
+
+        // Wide split pane keeps MainScreen visible beside the pane.
+        assertFalse(
+            isMainScreenOccluded(
+                paneEntry = feedPane,
+                activePage = topic.apply { shown = true },
+                stackSize = 2,
+                gestureEntry = null,
+                revealing = false,
+                hasLeavingSlide = false,
+                hasLeavingCardExpand = false,
+                cardBackdropTailOnMain = false,
+            ),
+        )
+
+        val slideEntry = BackStackEntry(Route.Topic("今日热点"), zIndex = 1f)
+        assertFalse(
+            isMainScreenOccluded(
+                paneEntry = null,
+                activePage = slideEntry,
+                stackSize = 2,
+                gestureEntry = null,
+                revealing = false,
+                hasLeavingSlide = false,
+                hasLeavingCardExpand = false,
+                cardBackdropTailOnMain = false,
+            ),
+        )
+        slideEntry.shown = true
+        // Null or in-flight slideEnterProgress stays visible.
+        assertFalse(
+            isMainScreenOccluded(
+                paneEntry = null,
+                activePage = slideEntry,
+                stackSize = 2,
+                gestureEntry = null,
+                revealing = false,
+                hasLeavingSlide = false,
+                hasLeavingCardExpand = false,
+                cardBackdropTailOnMain = false,
+            ),
+        )
+        slideEntry.slideEnterProgress = { 0.5f }
+        assertFalse(
+            isMainScreenOccluded(
+                paneEntry = null,
+                activePage = slideEntry,
+                stackSize = 2,
+                gestureEntry = null,
+                revealing = false,
+                hasLeavingSlide = false,
+                hasLeavingCardExpand = false,
+                cardBackdropTailOnMain = false,
+            ),
+        )
+        slideEntry.slideEnterProgress = { 1f }
+        assertTrue(
+            isMainScreenOccluded(
+                paneEntry = null,
+                activePage = slideEntry,
+                stackSize = 2,
+                gestureEntry = null,
+                revealing = false,
+                hasLeavingSlide = false,
+                hasLeavingCardExpand = false,
+                cardBackdropTailOnMain = false,
+            ),
+        )
+
+        // Predictive back on stackSize == 2 reveals MainScreen; on stackSize == 3 (Topic + ImageView) it does not.
+        assertFalse(
+            isMainScreenOccluded(
+                paneEntry = null,
+                activePage = slideEntry,
+                stackSize = 2,
+                gestureEntry = slideEntry,
+                revealing = true,
+                hasLeavingSlide = false,
+                hasLeavingCardExpand = false,
+                cardBackdropTailOnMain = false,
+            ),
+        )
+        assertTrue(
+            isMainScreenOccluded(
+                paneEntry = null,
+                activePage = slideEntry,
+                stackSize = 3,
+                gestureEntry = BackStackEntry(Route.ImageView(listOf("https://example.com/a.jpg")), zIndex = 2f),
+                revealing = true,
+                hasLeavingSlide = false,
+                hasLeavingCardExpand = false,
+                cardBackdropTailOnMain = false,
+            ),
+        )
+
+        // Any active exit/tail transition keeps MainScreen drawing.
+        assertFalse(
+            isMainScreenOccluded(
+                paneEntry = null,
+                activePage = slideEntry,
+                stackSize = 2,
+                gestureEntry = null,
+                revealing = false,
+                hasLeavingSlide = true,
+                hasLeavingCardExpand = false,
+                cardBackdropTailOnMain = false,
+            ),
+        )
+        assertFalse(
+            isMainScreenOccluded(
+                paneEntry = null,
+                activePage = slideEntry,
+                stackSize = 2,
+                gestureEntry = null,
+                revealing = false,
+                hasLeavingSlide = false,
+                hasLeavingCardExpand = true,
+                cardBackdropTailOnMain = false,
+            ),
+        )
+        assertFalse(
+            isMainScreenOccluded(
+                paneEntry = null,
+                activePage = slideEntry,
+                stackSize = 2,
+                gestureEntry = null,
+                revealing = false,
+                hasLeavingSlide = false,
+                hasLeavingCardExpand = false,
+                cardBackdropTailOnMain = true,
             ),
         )
     }

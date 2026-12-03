@@ -170,7 +170,6 @@ import coil3.request.maxBitmapSize
 import io.github.suqi8.coui.kmp.basic.BottomFloatingToolbarDefaults
 import io.github.suqi8.coui.kmp.basic.CapsuleOutlineShape
 import io.github.suqi8.coui.kmp.basic.DropdownImpl
-import io.github.suqi8.coui.kmp.basic.HighlightedIconButton
 import io.github.suqi8.coui.kmp.basic.HighlightedIconButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.ListPopupColumn
@@ -351,13 +350,7 @@ private fun MediaMaterialPill(
                     alpha = HighlightedIconButtonDefaults.stroke(isDark).edgeAlpha * (1f - pressProgress).coerceIn(0f, 1f),
                 ),
                 rimBottomScale = 1f,
-                bottomGlowColor = if (isDark) {
-                    HighlightedIconButtonDefaults.DarkHaloColor.copy(
-                        alpha = HighlightedIconButtonDefaults.DarkHaloColor.alpha * (1f - pressProgress).coerceIn(0f, 1f),
-                    )
-                } else {
-                    null
-                },
+                bottomGlowColor = null,
                 continuousCurve = squircleEnabled,
             )
             Box(
@@ -369,6 +362,22 @@ private fun MediaMaterialPill(
             )
         }
     }
+}
+
+@Composable
+private fun MediaIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = MediaControlHeight,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    MediaMaterialPill(
+        modifier = modifier.width(size),
+        height = size,
+        horizontalPadding = 0.dp,
+        onClick = onClick,
+        content = content,
+    )
 }
 
 /** 看图页左下角那颗「实况」胶囊（与 Cobo COUI 完全一致）。 */
@@ -541,7 +550,7 @@ fun ImageViewScreen(images: List<String>, initialPage: Int) {
         }
     }
 
-    val backdrop = rememberGlassBackdrop()
+    val menuBackdrop = if (menu) rememberGlassBackdrop() else null
 
     Box(
         Modifier
@@ -570,7 +579,7 @@ fun ImageViewScreen(images: List<String>, initialPage: Int) {
                 userScrollEnabled = images.size > 1 && !frame.dismiss.active,
                 modifier = Modifier
                     .fillMaxSize()
-                    .glassSource(backdrop),
+                    .then(if (menuBackdrop != null) Modifier.glassSource(menuBackdrop) else Modifier),
                 pageSpacing = 16.dp,
                 beyondViewportPageCount = 1,
             ) { page ->
@@ -627,137 +636,135 @@ fun ImageViewScreen(images: List<String>, initialPage: Int) {
         }
 
         if (chrome) {
-            CompositionLocalProvider(LocalBackdrop provides backdrop) {
-                val topInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout)
-                val dismissChromeAlpha by animateFloatAsState(
-                    targetValue = if (frame.dismiss.dragging) 0f else 1f,
-                    animationSpec = tween(150),
-                    label = "dismissChrome",
-                )
-                // 顶栏与底部实况控件共用同一条曲线：进场后半段出现、退场开头立刻隐去。
-                val chromeFade: () -> Float = {
-                    ((progress() - ChromeFadeStart) / (1f - ChromeFadeStart)).coerceIn(0f, 1f) * dismissChromeAlpha
+            val topInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout)
+            val dismissChromeAlpha by animateFloatAsState(
+                targetValue = if (frame.dismiss.dragging) 0f else 1f,
+                animationSpec = tween(150),
+                label = "dismissChrome",
+            )
+            // 顶栏与底部实况控件共用同一条曲线：进场后半段出现、退场开头立刻隐去。
+            val chromeFade: () -> Float = {
+                ((progress() - ChromeFadeStart) / (1f - ChromeFadeStart)).coerceIn(0f, 1f) * dismissChromeAlpha
+            }
+
+            // 顶栏：左侧关闭、居中页码、右侧「原图」+ 下载，全部对齐 Cobo COUI。
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { alpha = chromeFade() }
+                    .align(Alignment.TopCenter)
+                    .background(ChromeScrim)
+                    .windowInsetsPadding(topInsets)
+                    .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = ScrimTail),
+            ) {
+                Box(Modifier.align(Alignment.CenterStart)) {
+                    MediaIconButton(
+                        size = MediaControlHeight,
+                        onClick = {
+                            if (!frame.dismiss.dragging) {
+                                frame.dismiss.cancelActive()
+                                val handled = commitBackHandler(1f, Offset.Zero, Offset.Zero) {
+                                    navigator.popImmediate()
+                                }
+                                if (!handled) navigator.pop()
+                            }
+                        },
+                    ) {
+                        Icon(COUIIcons.Close, "关闭", Modifier.size(18.dp))
+                    }
                 }
 
-                // 顶栏：左侧关闭、居中页码、右侧「原图」+ 下载，全部对齐 Cobo COUI。
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .graphicsLayer { alpha = chromeFade() }
-                        .align(Alignment.TopCenter)
-                        .background(ChromeScrim)
-                        .windowInsetsPadding(topInsets)
-                        .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = ScrimTail),
-                ) {
-                    Box(Modifier.align(Alignment.CenterStart)) {
-                        HighlightedIconButton(
-                            size = MediaControlHeight,
+                if (images.isNotEmpty()) {
+                    Box(Modifier.align(Alignment.Center)) {
+                        MediaMaterialPill {
+                            Text(
+                                "${pagerState.currentPage + 1} / ${images.size}",
+                                color = LocalContentColor.current,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MediaMaterialPill(
                             onClick = {
                                 if (!frame.dismiss.dragging) {
-                                    frame.dismiss.cancelActive()
-                                    val handled = commitBackHandler(1f, Offset.Zero, Offset.Zero) {
-                                        navigator.popImmediate()
-                                    }
-                                    if (!handled) navigator.pop()
+                                    original = !original
+                                    flash(if (original) "已切换到原图" else "已切回标准尺寸")
                                 }
                             },
                         ) {
-                            Icon(COUIIcons.Close, "关闭", Modifier.size(18.dp))
+                            Text(
+                                "原图",
+                                color = if (original) COUITheme.colorScheme.primary else LocalContentColor.current,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
                         }
-                    }
-
-                    if (images.isNotEmpty()) {
-                        Box(Modifier.align(Alignment.Center)) {
-                            MediaMaterialPill {
-                                Text(
-                                    "${pagerState.currentPage + 1} / ${images.size}",
-                                    color = LocalContentColor.current,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.align(Alignment.CenterEnd),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            MediaMaterialPill(
-                                onClick = {
-                                    if (!frame.dismiss.dragging) {
-                                        original = !original
-                                        flash(if (original) "已切换到原图" else "已切回标准尺寸")
-                                    }
-                                },
-                            ) {
-                                Text(
-                                    "原图",
-                                    color = if (original) COUITheme.colorScheme.primary else LocalContentColor.current,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            HighlightedIconButton(
-                                size = MediaControlHeight,
-                                onClick = {
-                                    if (!frame.dismiss.dragging && currentUrl.isNotBlank()) {
-                                        saveOne(currentUrl, asLive = currentIsLive)
-                                    }
-                                },
-                            ) {
-                                Icon(
-                                    COUIIcons.Download,
-                                    if (currentIsLive) "保存实况图" else "保存原图",
-                                    Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 底部实况控件（左下角实况胶囊 + 右下角声音开关）：与顶部控件共用同一套 HighlightedIconButton 材质。
-                if (currentIsLive) {
-                    val liveSound = settings.livePhotoSound
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomStart)
-                            .graphicsLayer { alpha = chromeFade() }
-                            .navigationBarsPadding()
-                            .padding(start = 12.dp, bottom = 12.dp),
-                    ) {
-                        LivePill()
-                    }
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomEnd)
-                            .graphicsLayer { alpha = chromeFade() }
-                            .navigationBarsPadding()
-                            .padding(end = 12.dp, bottom = 12.dp),
-                    ) {
-                        HighlightedIconButton(
+                        Spacer(Modifier.width(8.dp))
+                        MediaIconButton(
                             size = MediaControlHeight,
                             onClick = {
-                                if (!frame.dismiss.dragging) {
-                                    val next = !liveSound
-                                    settings.updateLivePhotoSound(next)
-                                    flash(if (next) "已开启实况声音" else "已静音实况")
+                                if (!frame.dismiss.dragging && currentUrl.isNotBlank()) {
+                                    saveOne(currentUrl, asLive = currentIsLive)
                                 }
                             },
                         ) {
                             Icon(
-                                imageVector = if (liveSound) AppIcons.VolumeOn else AppIcons.VolumeOff,
-                                contentDescription = if (liveSound) "实况静音" else "开启实况声音",
-                                modifier = Modifier.size(18.dp),
+                                COUIIcons.Download,
+                                if (currentIsLive) "保存实况图" else "保存原图",
+                                Modifier.size(18.dp),
                             )
                         }
+                    }
+                }
+            }
+
+            // 底部实况控件（左下角实况胶囊 + 右下角声音开关）：与顶部控件共用同一套 HighlightedIconButton 材质。
+            if (currentIsLive) {
+                val liveSound = settings.livePhotoSound
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .graphicsLayer { alpha = chromeFade() }
+                        .navigationBarsPadding()
+                        .padding(start = 12.dp, bottom = 12.dp),
+                ) {
+                    LivePill()
+                }
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .graphicsLayer { alpha = chromeFade() }
+                        .navigationBarsPadding()
+                        .padding(end = 12.dp, bottom = 12.dp),
+                ) {
+                    MediaIconButton(
+                        size = MediaControlHeight,
+                        onClick = {
+                            if (!frame.dismiss.dragging) {
+                                val next = !liveSound
+                                settings.updateLivePhotoSound(next)
+                                flash(if (next) "已开启实况声音" else "已静音实况")
+                            }
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (liveSound) AppIcons.VolumeOn else AppIcons.VolumeOff,
+                            contentDescription = if (liveSound) "实况静音" else "开启实况声音",
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
             }
         }
 
         // 长按呼出 COUI 原生玻璃悬浮菜单（OverlayListPopup + PreciseClickState），与 Cobo COUI 一致。
-        CompositionLocalProvider(LocalBackdrop provides backdrop) {
+        CompositionLocalProvider(LocalBackdrop provides menuBackdrop) {
             val menuActions = remember(images, pagerState.currentPage, currentUrl, currentIsLive, saving) {
                 val hasLive = images.any { it.isLivePhotoUrl() }
                 buildList<Pair<String, () -> Unit>> {
@@ -888,23 +895,38 @@ private fun GraphicsLayerScope.openFrame(
     squircleEnabled: Boolean,
     opening: Boolean = false,
 ) {
-    val source = thumb?.rect
-    val rest = (aspect ?: source?.let { it.width / it.height })
-        ?.let { restSize(size.width, size.height, it) }
-    val isLongImage = rest != null && rest.height > size.height + 0.5f
-    if (source == null || rest == null || (opening && isLongImage)) {
+    val width = size.width
+    val height = size.height
+    if (width <= 0f || height <= 0f) {
         settle()
         alpha = progress
         scaleX = lerp(0.92f, 1f, progress)
         scaleY = scaleX
         return
     }
-    val width = size.width
-    val height = size.height
+    val source = thumb?.rect
+    val rest = (aspect ?: source?.takeIf { it.width > 0f && it.height > 0f }?.let { it.width / it.height })
+        ?.let { restSize(width, height, it) }
+        ?.takeIf { it.width > 0f && it.height > 0f }
+    val isLongImage = rest != null && rest.height > height + 0.5f
+    if (source == null || source.width <= 0f || source.height <= 0f || rest == null || (opening && isLongImage)) {
+        settle()
+        alpha = progress
+        scaleX = lerp(0.92f, 1f, progress)
+        scaleY = scaleX
+        return
+    }
     // 长图预测性返回跟手期间，直接把当前可见视口当成满屏画面向原缩略图中心裁切缩回。
     val targetRest = if (isLongImage) Size(width, height) else rest
     val cover = max(source.width / targetRest.width, source.height / targetRest.height)
     val scale = lerp(cover, 1f, progress)
+    if (!scale.isFinite() || scale <= 0f) {
+        settle()
+        alpha = progress
+        scaleX = lerp(0.92f, 1f, progress)
+        scaleY = scaleX
+        return
+    }
     alpha = 1f
     transformOrigin = TransformOrigin.Center
     scaleX = scale
@@ -938,15 +960,19 @@ internal class CenteredWindow(
 }
 
 /** How a picture of [aspect] (width over height) sits in a box: the larger of the two it can fill. */
-private fun fitSize(boxWidth: Float, boxHeight: Float, aspect: Float): Size =
-    if (aspect > boxWidth / boxHeight) Size(boxWidth, boxWidth / aspect) else Size(boxHeight * aspect, boxHeight)
+private fun fitSize(boxWidth: Float, boxHeight: Float, aspect: Float): Size {
+    if (boxWidth <= 0f || boxHeight <= 0f || !aspect.isFinite() || aspect <= 0f) return Size.Zero
+    return if (aspect > boxWidth / boxHeight) Size(boxWidth, boxWidth / aspect) else Size(boxHeight * aspect, boxHeight)
+}
 
 /**
  * The size a picture of [aspect] (width over height) rests at in a box: fitted inside it, or for a
  * long strip the box's full width, so that its height overruns the box and can be scrolled.
  */
-internal fun restSize(boxWidth: Float, boxHeight: Float, aspect: Float): Size =
-    if (aspect < LongImageAspect) Size(boxWidth, boxWidth / aspect) else fitSize(boxWidth, boxHeight, aspect)
+internal fun restSize(boxWidth: Float, boxHeight: Float, aspect: Float): Size {
+    if (boxWidth <= 0f || boxHeight <= 0f || !aspect.isFinite() || aspect <= 0f) return Size.Zero
+    return if (aspect < LongImageAspect) Size(boxWidth, boxWidth / aspect) else fitSize(boxWidth, boxHeight, aspect)
+}
 
 @Composable
 private fun ZoomablePage(
@@ -980,16 +1006,20 @@ private fun ZoomablePage(
     val haptic = LocalHapticFeedback.current
     val couiHaptic = rememberCouiHaptic()
     val graphicsContext = LocalGraphicsContext.current
-    val pageLayer = remember(url) { graphicsContext.createGraphicsLayer() }
+    val pageLayer = remember(url, isCurrent) {
+        if (isCurrent) graphicsContext.createGraphicsLayer() else null
+    }
     SideEffect {
-        frame.pageLayers[url] = pageLayer
+        if (pageLayer != null) frame.pageLayers[url] = pageLayer
         frame.onReleaseLayer = { graphicsContext.releaseGraphicsLayer(it) }
     }
     DisposableEffect(url, pageLayer) {
         onDispose {
-            if (frame.pageLayers[url] === pageLayer) frame.pageLayers.remove(url)
-            if (!frame.handedOffLayers.remove(pageLayer)) {
-                graphicsContext.releaseGraphicsLayer(pageLayer)
+            if (pageLayer != null) {
+                if (frame.pageLayers[url] === pageLayer) frame.pageLayers.remove(url)
+                if (!frame.handedOffLayers.remove(pageLayer)) {
+                    graphicsContext.releaseGraphicsLayer(pageLayer)
+                }
             }
         }
     }
@@ -1014,8 +1044,9 @@ private fun ZoomablePage(
     val targetUrl = if (original || fallbackToOriginal) originalUrl else baseUrl
 
     var loaded by remember(url) { mutableStateOf(false) }
-    // 保留上一张已解码的 Painter 与缓存键，切原图或重解码时垫在下面，不出现空白闪烁。
+    // 保留上一张已解码的 Painter 与对应请求，切原图或重解码时垫在下面，不出现空白闪烁。
     var settledPainter by remember(url) { mutableStateOf<Painter?>(null) }
+    var settledModel by remember(url) { mutableStateOf<Any?>(null) }
     var lastCacheKey by remember(url) { mutableStateOf<MemoryCache.Key?>(null) }
     // 首帧同步从 Coil 内存缓存取缩略图 Bitmap，避免 AsyncImage 等布局测量导致 1~2 帧白/黑闪。
     val syncThumbPainter = remember(url, thumbCacheKey, context) {
@@ -1045,9 +1076,12 @@ private fun ZoomablePage(
         )
     }
 
-    LaunchedEffect(url, targetUrl, isLive, isGif, isCurrent) {
+    val effectiveAspect = frame.aspectOf(url, origins)
+    val mightNeedTiling = !isGif && (original || isLongImageAspect(effectiveAspect))
+
+    LaunchedEffect(url, targetUrl, isLive, isCurrent, mightNeedTiling) {
         if (!isCurrent) return@LaunchedEffect
-        if (!isGif) {
+        if (mightNeedTiling && localImageFile == null) {
             launch {
                 localImageFile = cacheImageFile(context, app, targetUrl)
             }
@@ -1173,7 +1207,6 @@ private fun ZoomablePage(
     var reveal by remember(url) { mutableFloatStateOf(if (syncThumbPainter != null) 0f else 1f) }
     var skipNextFade by remember(url) { mutableStateOf(false) }
 
-    val effectiveAspect = frame.aspectOf(url, origins)
     val screenWidthPx = with(density) { LocalConfiguration.current.screenWidthDp.dp.roundToPx() }
     val decodeSize = effectiveAspect?.takeIf { it < LongImageAspect && !isGif }?.let { aspect ->
         val width = screenWidthPx.coerceAtLeast(1)
@@ -1373,12 +1406,18 @@ private fun ZoomablePage(
                     .fillMaxSize()
                     .onSizeChanged { box = it }
                     .clipToBounds()
-                    .drawWithContent {
-                        // 裁剪到屏幕视口尺寸，确保长图或放大后只截取当前屏幕可见部分用于退场动画。
-                        pageLayer.clip = true
-                        pageLayer.record { this@drawWithContent.drawContent() }
-                        drawLayer(pageLayer)
-                    }
+                    .then(
+                        if (pageLayer != null) {
+                            Modifier.drawWithContent {
+                                // 裁剪到屏幕视口尺寸，确保长图或放大后只截取当前屏幕可见部分用于退场动画。
+                                pageLayer.clip = true
+                                pageLayer.record { this@drawWithContent.drawContent() }
+                                drawLayer(pageLayer)
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .graphicsLayer {
                         scaleX = scale
                         scaleY = scale
@@ -1421,13 +1460,15 @@ private fun ZoomablePage(
                             )
                         }
                     }
-                    settledPainter?.let { prev ->
-                        Image(
-                            painter = prev,
-                            contentDescription = null,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                    if (settledModel != model || !loaded || reveal < 1f) {
+                        settledPainter?.let { prev ->
+                            Image(
+                                painter = prev,
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
                     AsyncImage(
                         model = model,
@@ -1440,6 +1481,7 @@ private fun ZoomablePage(
                                 skipNextFade = true
                             }
                             settledPainter = state.painter
+                            settledModel = model
                             lastCacheKey = state.result.memoryCacheKey
                             loaded = true
                             val picture = state.painter.intrinsicSize

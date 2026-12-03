@@ -141,8 +141,10 @@ class ImageOrigins {
         for (i in list.lastIndex downTo 0) {
             val slot = list[i]
             val coordinates = slot.coordinates?.takeIf { it.isAttached } ?: continue
-            val rect = host.localBoundingBoxOf(coordinates, clipBounds = false)
-            if (rect.width <= 0f || rect.height <= 0f) continue
+            val rect = runCatching { host.localBoundingBoxOf(coordinates, clipBounds = false) }
+                .getOrNull()
+                ?.takeIf { it.width.isFinite() && it.height.isFinite() && it.width > 0f && it.height > 0f }
+                ?: continue
             // A circle asks for more radius than fits; the shorter side's half is as round as it gets.
             val radius = (slot.cornerRadius.value * density).coerceAtMost(minOf(rect.width, rect.height) / 2f)
             return ThumbBounds(rect, radius, slot.aspect, slot.model)

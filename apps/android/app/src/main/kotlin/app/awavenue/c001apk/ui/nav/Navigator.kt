@@ -10,7 +10,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 
@@ -78,17 +77,6 @@ class BackStackEntry internal constructor(
 
     /** Marks whether this card-expand entry has already started its opening backdrop transition. */
     internal var cardBackdropOpened = false
-
-    /**
-     * What the screen looked like when another one was stacked over it, kept while it is covered. A
-     * back gesture reveals the screen under the one it pulls away from this picture: composing the
-     * screen again would show every list at the top, and it would jump to where the user left it
-     * once the gesture is let go.
-     *
-     * The picture is taken once the press feedback of the tap that opened the page above has sprung
-     * out, so a reveal does not bring back an overlay that was already gone.
-     */
-    internal var snapshot: ImageBitmap? = null
 
     /**
      * What the screen's `rememberSaveable` state (list positions, selected tabs) held when it left

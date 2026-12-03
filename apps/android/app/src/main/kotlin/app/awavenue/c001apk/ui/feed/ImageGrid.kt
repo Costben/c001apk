@@ -127,8 +127,8 @@ private fun GridImage(
     val isLive = url.isLivePhotoUrl()
     val isGif = isGifUrl(url)
     val isLong = isLongImageAspect(aspect)
-    // A live photo's thumbnail suffix is not served; the still image doubles as its preview.
-    val model = if (isLive || isGif) url else thumbnail(url)
+    // 实况图后缀本身是静态图；普通 GIF 在列表页统一优先拉 .s.jpg 静态缩略图，遇 404 时由 NetworkImage 立即回退原图。
+    val model = if (isLive) url else thumbnail(url)
     val cornerBadge = when {
         isGif -> "GIF"
         isLong -> "长图"

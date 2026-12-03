@@ -1249,6 +1249,9 @@ private fun TopicFeedList(
 ) {
     val context = LocalContext.current
     val listState = rememberPageListState(viewModel)
+    val shownItems by remember(viewModel) {
+        derivedStateOf { viewModel.items.filterNot(FeedActions::isHidden) }
+    }
     BindScrollToTop(listState)
 
     LaunchedEffect(viewModel.refreshError) {
@@ -1301,7 +1304,11 @@ private fun TopicFeedList(
                     }
                     ListStatus.Content -> {
                         itemsIndexed(
-                            viewModel.items.filterNot(FeedActions::isHidden),
+                            shownItems,
+                            key = { index, item ->
+                                val idKey = if (item.entityType == "contacts") item.contactUid else item.entityId
+                                idKey.ifEmpty { "topic-anon-${item.id}-$index" }
+                            },
                             contentType = { _, item -> item.entityTemplate.ifEmpty { item.entityType } },
                         ) { _, item -> EntityItem(item) }
                         item(contentType = "footer") { TopicFooter(viewModel) }

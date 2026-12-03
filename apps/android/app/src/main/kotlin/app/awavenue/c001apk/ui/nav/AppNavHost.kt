@@ -59,11 +59,9 @@ import androidx.compose.ui.util.lerp
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -224,11 +222,15 @@ fun AppNavHost(
     // Wide windows read a feed beside the list instead of over it. Only the reading pages take the
     // pane; settings, search, the image viewer and the like still cover the window as a whole.
     val wide = LocalConfiguration.current.screenWidthDp >= WideLayoutMinWidthDp
-    val paneEntry = navigator.stack.lastOrNull()?.takeIf { wide && it.route is Route.Feed }
+    val currentWide by rememberUpdatedState(wide)
+    val layers = resolveNavLayers(navigator.stack, wide)
+    val imageOverlay = layers.imageOverlay
+    val paneEntry = layers.paneEntry
+    val pageOverlay = layers.pageOverlay
     val readingSidebar = remember { ReadingSidebar() }
     val paneOpen = paneEntry != null && !readingSidebar.hidden
     val rootHasWork = navigator.stack.size > 1 || navigator.mainBackAvailable
-    val usePredictiveOverlay = predictiveBack && paneEntry == null
+    val usePredictiveOverlay = predictiveBack && (paneEntry == null || imageOverlay != null)
     val currentPaneEntry by rememberUpdatedState(paneEntry)
     val expandOriginVisibility = remember(navigator, leavingEntries) {
         ExpandOriginVisibility(
@@ -381,7 +383,7 @@ fun AppNavHost(
         // A pane is closed by back directly: there is no page to pull across the window, and the
         // list beside it is already in place. With the predictive gesture switched off, back is the
         // plain pop it was before the gesture existed — no preview, no travel, just the page gone.
-        BackHandler(enabled = paneEntry != null || (!predictiveBack && rootHasWork)) {
+        BackHandler(enabled = (paneEntry != null && imageOverlay == null) || (!predictiveBack && rootHasWork)) {
             handleImmediateBack()
         }
 
@@ -389,7 +391,7 @@ fun AppNavHost(
         // its own predictive "return to home", and the window shrinks out to the launcher. Taking
         // the gesture here and backgrounding the task is what made back look like the app simply
         // vanishing — no preview under the finger, no motion after it.
-        PredictiveBackHandler(enabled = predictiveBack && paneEntry == null && rootHasWork) { progress ->
+        PredictiveBackHandler(enabled = predictiveBack && (paneEntry == null || imageOverlay != null) && rootHasWork) { progress ->
             handlePredictiveBack(progress)
         }
 
@@ -433,16 +435,15 @@ fun AppNavHost(
                     }
                 },
         ) {
-            val overlay = if (paneEntry != null) null else navigator.stack.lastOrNull()?.takeIf { navigator.hasOverlay }
             fun activeOverlayEntry(): BackStackEntry? =
-                if (currentPaneEntry != null) null else navigator.stack.lastOrNull()?.takeIf { navigator.hasOverlay }
+                resolveNavLayers(navigator.stack, currentWide).pageOverlay
             fun activeLeavingSlide(): BackStackEntry? =
                 leavingEntries.lastOrNull { it.popped && !it.shrinksToOrigin() && !it.previewed && !it.fastForwarded }
             fun activeLeavingCardExpand(): BackStackEntry? =
                 leavingEntries.lastOrNull { it.popped && it.isCardExpandRoute() && !it.previewed && !it.fastForwarded }
 
             // 卡片展开/缩回过渡的独立背景子弹簧通道（模糊 + 冷灰蓝 ColorMix 遮罩 + 0.90x 向内缩放）。
-            val activeCardOverlay = overlay?.takeIf { it.isCardExpandRoute() }
+            val activeCardOverlay = pageOverlay?.takeIf { it.isCardExpandRoute() }
             val pendingPoppedCard = lastCardOverlay?.takeIf {
                 it.popped && !it.previewed && !it.fastForwarded && !navigator.stack.contains(it)
             }
@@ -528,6 +529,21 @@ fun AppNavHost(
                 val currentGesture = gestureEntry?.takeIf { revealing && it.isCardExpandRoute() }
                 return if (currentGesture != null) minOf(animValue, gestureProgress) else animValue
             }
+            fun isMainOccluded(): Boolean {
+                val mainEntry = navigator.stack.firstOrNull()
+                val tailOnMain = cardBackdropTailEntry === mainEntry &&
+                    cardBackdropAnim.value > CardExpandTransitionDefaults.BACKDROP_SCRIM_THRESHOLD_ALPHA
+                return isMainScreenOccluded(
+                    paneEntry = currentPaneEntry,
+                    activePage = activeOverlayEntry(),
+                    stackSize = navigator.stack.size,
+                    gestureEntry = gestureEntry,
+                    revealing = revealing,
+                    hasLeavingSlide = activeLeavingSlide() != null,
+                    hasLeavingCardExpand = currentLeavingCardExpand() != null,
+                    cardBackdropTailOnMain = tailOnMain,
+                )
+            }
             Row(Modifier.fillMaxSize()) {
                 // The list keeps its composition even when the reader hides it, so its scroll
                 // position and tabs are still there when it comes back; at zero width it also
@@ -570,12 +586,15 @@ fun AppNavHost(
                             effect = backRevealEffect,
                             active = { isCardExpandBackdropActiveFor(navigator.stack.firstOrNull()) },
                             progress = { cardExpandBackdropProgress() },
-                        ),
+                        )
+                        .drawWithContent {
+                            if (!isMainOccluded()) drawContent()
+                        },
                 ) {
                     CompositionLocalProvider(
                         LocalCurrentBackStackEntry provides navigator.stack.firstOrNull(),
                     ) {
-                        MainScreen(coveredByOverlay = overlay != null)
+                        MainScreen(coveredByOverlay = pageOverlay != null || imageOverlay != null)
                     }
                 }
                 if (paneOpen && paneEntry != null) {
@@ -595,14 +614,13 @@ fun AppNavHost(
                 }
             }
 
-            // The page under the top one is drawn while a gesture is pulling the top one away, or
-            // while an image viewer sits on top so drag-to-dismiss reveals the real page and keeps
-            // its thumbnail coordinates live; when the main screen is underneath it is already
-            // composed above.
-            val below = when {
-                gestureEntry != null && revealing -> navigator.stack.getOrNull(navigator.stack.lastIndex - 1)
-                overlay?.route is Route.ImageView -> navigator.stack.getOrNull(navigator.stack.lastIndex - 1)
-                else -> null
+            // The page under the top one is drawn while a gesture is pulling the top non-image page away;
+            // when the main screen is underneath it is already composed above, and an image viewer sits
+            // above the live page directly without cloning it.
+            val below = if (gestureEntry != null && revealing && gestureEntry?.route !is Route.ImageView) {
+                navigator.stack.getOrNull(navigator.stack.lastIndex - 1)
+            } else {
+                null
             }
             if (below != null && below !== navigator.stack.firstOrNull()) {
                 RevealedRoute(
@@ -624,7 +642,7 @@ fun AppNavHost(
             // A page in the pane is already on screen beside the list; sliding it in as well would
             // cover the very list it is meant to sit next to.
             AnimatedContent(
-                targetState = overlay,
+                targetState = pageOverlay,
                 transitionSpec = {
                     val popped = initialState?.takeIf { it.popped }
                     // A row that sat under the bar is brought out from under it before the shrink
@@ -733,14 +751,6 @@ fun AppNavHost(
                             EnterExitState.Visible -> 1f
                             EnterExitState.PostExit -> if (entry.popped && entry.shrinksToOrigin()) 0f else 1f
                         }
-                    fun exitExpandDuration(): Int {
-                        val base = (ExpandDurationMillis * entry.exitStartProgress).roundToInt().coerceAtLeast(1)
-                        return if (entry.exitStartOffset != Offset.Zero || entry.exitStartVelocity != Offset.Zero) {
-                            maxOf(base, MinFlingExitDurationMillis)
-                        } else {
-                            base
-                        }
-                    }
                     val progress = transition.animateFloat(
                         transitionSpec = {
                             when {
@@ -751,7 +761,7 @@ fun AppNavHost(
                                 isCardExpand && targetState == EnterExitState.PostExit ->
                                     CardExpandTransitionDefaults.closeSpringSpec(largeScreen = wide)
                                 targetState == EnterExitState.PostExit ->
-                                    tween(exitExpandDuration(), easing = ExpandEasing)
+                                    tween(exitExpandDuration(entry), easing = ExpandEasing)
                                 else -> tween(ExpandDurationMillis, easing = ExpandEasing)
                             }
                         },
@@ -761,7 +771,7 @@ fun AppNavHost(
                         transitionSpec = {
                             val duration = when {
                                 targetState == EnterExitState.PostExit && (entry.previewed || entry.fastForwarded) -> 0
-                                targetState == EnterExitState.PostExit -> exitExpandDuration()
+                                targetState == EnterExitState.PostExit -> exitExpandDuration(entry)
                                 else -> ExpandDurationMillis
                             }
                             tween(duration, easing = LinearEasing)
@@ -1015,6 +1025,115 @@ fun AppNavHost(
                     }
                 }
             }
+            AnimatedContent(
+                targetState = imageOverlay,
+                transitionSpec = {
+                    val popped = initialState?.takeIf { it.popped }
+                    val transform = when {
+                        popped != null && !popped.previewed && !popped.fastForwarded ->
+                            EnterTransition.None togetherWith ExitTransition.KeepUntilTransitionsFinished
+                        else -> EnterTransition.None togetherWith ExitTransition.None
+                    }
+                    transform.using(null).apply { targetContentZIndex = targetState?.zIndex ?: 0f }
+                },
+                label = "imageOverlay",
+            ) { entry ->
+                if (entry != null) key(entry) {
+                    DisposableEffect(entry) {
+                        entry.attach()
+                        onDispose { entry.detach() }
+                    }
+                    val leaving = !navigator.stack.contains(entry)
+                    DisposableEffect(entry, leaving) {
+                        if (leaving) {
+                            leavingEntries.add(entry)
+                            onDispose { leavingEntries.remove(entry) }
+                        } else {
+                            onDispose { }
+                        }
+                    }
+                    val grows = remember(entry) { entry.growsFromOrigin() }
+                    SideEffect { entry.shown = true }
+                    val progress = transition.animateFloat(
+                        transitionSpec = {
+                            when {
+                                targetState == EnterExitState.PostExit && (entry.previewed || entry.fastForwarded) -> snap()
+                                targetState == EnterExitState.Visible && (entry.shown || entry.enterFastForward) -> snap()
+                                targetState == EnterExitState.PostExit ->
+                                    tween(exitExpandDuration(entry), easing = ExpandEasing)
+                                else -> tween(ExpandDurationMillis, easing = ExpandEasing)
+                            }
+                        },
+                        label = "image-expand",
+                    ) { state ->
+                        when (state) {
+                            EnterExitState.PreEnter -> if (grows) 0f else 1f
+                            EnterExitState.Visible -> 1f
+                            EnterExitState.PostExit -> if (entry.popped) 0f else 1f
+                        }
+                    }
+                    LaunchedEffect(entry, transition.currentState, transition.isRunning) {
+                        if (transition.currentState == EnterExitState.Visible && !transition.isRunning) {
+                            entry.enterFastForward = false
+                        }
+                    }
+                    val previewing = gestureEntry === entry
+                    val entryGesture = if (previewing) gesture else SettledGesture
+                    val entryGestureOffset = if (previewing) gestureOffsetReader else SettledGestureOffset
+                    val pageProgress: () -> Float = remember(progress, entryGesture, entry) {
+                        {
+                            val animProgress = progress.value
+                            val baseProgress = if (!entry.popped && entry.enterFastForward) 1f else animProgress
+                            when {
+                                entry.previewed || (entry.popped && entry.fastForwarded) -> 0f
+                                entry.popped -> minOf(animProgress * entry.exitStartProgress, entryGesture())
+                                else -> minOf(baseProgress, entryGesture())
+                            }
+                        }
+                    }
+                    val pageOffset: () -> Offset = remember(entry, entryGestureOffset) {
+                        {
+                            when {
+                                entry.previewed || (entry.popped && entry.fastForwarded) -> Offset.Zero
+                                else -> entryGestureOffset()
+                            }
+                        }
+                    }
+                    val routeTransition = remember(transition, pageProgress, entryGesture, pageOffset) {
+                        RouteTransition(
+                            progress = pageProgress,
+                            exiting = { transition.targetState == EnterExitState.PostExit || entryGesture() < 1f },
+                            offset = pageOffset,
+                        )
+                    }
+                    val saveableState = remember(entry) { SaveableStateRegistry(entry.savedState) { true } }
+                    CompositionLocalProvider(
+                        LocalViewModelStoreOwner provides entry,
+                        LocalSaveableStateRegistry provides saveableState,
+                        LocalRouteTransition provides routeTransition,
+                        LocalPageMemory provides entry.memory,
+                        LocalCurrentBackStackEntry provides entry,
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    alpha = if (entry.popped && (entry.fastForwarded || entry.exitSettled)) 0f else 1f
+                                },
+                        ) {
+                            Scaffold(
+                                containerColor = Color.Transparent,
+                                contentWindowInsets = WindowInsets(0),
+                            ) {
+                                Box(Modifier.fillMaxSize()) { RouteHost(entry.route) }
+                            }
+                        }
+                    }
+                    DisposableEffect(saveableState) {
+                        onDispose { entry.savedState = saveableState.performSave() }
+                    }
+                }
+            }
             ImageDismissOverlay(imageOrigins, rootHost)
         }
     }
@@ -1170,9 +1289,6 @@ private const val DetailPaneWeight = 1f
 /** How long the page takes to ease back under the finger when a gesture is released early. */
 private const val GestureSettleMillis = 200
 
-/** Wait after the settle before photographing a covered page again, once its list has been moved. */
-private const val ReturnSnapshotDelayMillis = 160L
-
 /** How long the opening page takes to cover the list it grew from, before the list is aligned. */
 private const val OpenCoverMillis = 260L
 
@@ -1240,7 +1356,6 @@ private fun LeavingPage(
 ) {
     val navigator = LocalNavigator.current
     val leaving = !navigator.stack.contains(entry)
-    val covered = !leaving && navigator.stack.lastOrNull() !== entry
     DisposableEffect(entry, leaving) {
         if (leaving) {
             leavingEntries.add(entry)
@@ -1249,35 +1364,18 @@ private fun LeavingPage(
             onDispose { }
         }
     }
-    val picture = rememberGraphicsLayer()
-    // The page stays composed while the one above it enters; taking a picture of it for the entry
-    // is what lets a back gesture reveal exactly where the user left it.
-    //
-    // The tap that opened the page above is released on the same frame as the push, and COUI fades
-    // its press state layer out over the following ~200 ms. The first picture therefore still
-    // carries the press overlay, so a second one is taken once the spring has settled — otherwise
-    // that overlay would come back with the reveal and blink away when the page is composed again.
-    LaunchedEffect(covered) {
-        if (covered) {
-            withFrameNanos { }
-            captureLayerBitmap(picture)?.let { entry.snapshot = it }
-            delay(SnapshotSettleMillis)
-            captureLayerBitmap(picture)?.let { entry.snapshot = it }
-            // The row may have been moved clear of the bar after the settle; the picture has to
-            // match the position the page will come back to.
-            delay(ReturnSnapshotDelayMillis)
-            captureLayerBitmap(picture)?.let { entry.snapshot = it }
-        } else {
-            // Let the rebuilt page paint over its own picture, so its first frame cannot blink.
-            withFrameNanos { }
-            withFrameNanos { }
-            entry.snapshot = null
-        }
-    }
+    val picture = if (leaving) rememberGraphicsLayer() else null
+    val recorded = remember(picture) { BooleanArray(1) }
     Box(
         Modifier.fillMaxSize().then(
-            if (leaving && !entry.fastForwarded && !entry.exitSettled) {
-                Modifier.drawWithContent { drawLayer(picture) }
+            if (leaving && picture != null && !entry.fastForwarded && !entry.exitSettled) {
+                Modifier.drawWithContent {
+                    if (!recorded[0]) {
+                        drawContent()
+                        recorded[0] = true
+                    }
+                    drawLayer(picture)
+                }
             } else {
                 Modifier
             },
@@ -1287,21 +1385,19 @@ private fun LeavingPage(
             Modifier
                 .fillMaxSize()
                 .then(
-                    if (leaving) {
-                        Modifier.graphicsLayer {
-                            clip = true
-                            shape = OutOfReach
-                        }
+                    if (leaving && picture != null) {
+                        Modifier
+                            .graphicsLayer {
+                                clip = true
+                                shape = OutOfReach
+                            }
+                            .drawWithContent {
+                                picture.record { this@drawWithContent.drawContent() }
+                            }
                     } else {
                         Modifier
                     },
-                )
-                // Recorded for as long as the page is shown, not only once it leaves: the picture
-                // is also what is taken when another page is stacked over this one.
-                .drawWithContent {
-                    picture.record { this@drawWithContent.drawContent() }
-                    if (!leaving) drawLayer(picture)
-                },
+                ),
         ) { content() }
     }
 }
@@ -1392,6 +1488,61 @@ private fun Modifier.backRevealCardBackdrop(
         style = CardExpandTransitionDefaults.DimOnlyBackdropStyle,
     )
     BackRevealEffect.None -> this
+}
+
+internal data class NavLayers(
+    val imageOverlay: BackStackEntry?,
+    val paneEntry: BackStackEntry?,
+    val pageOverlay: BackStackEntry?,
+)
+
+internal fun isMainScreenOccluded(
+    paneEntry: BackStackEntry?,
+    activePage: BackStackEntry?,
+    stackSize: Int,
+    gestureEntry: BackStackEntry?,
+    revealing: Boolean,
+    hasLeavingSlide: Boolean,
+    hasLeavingCardExpand: Boolean,
+    cardBackdropTailOnMain: Boolean,
+): Boolean {
+    if (paneEntry != null || activePage == null) return false
+    if (!activePage.shown) return false
+    if (gestureEntry != null && revealing && stackSize == 2) return false
+    if (hasLeavingSlide || hasLeavingCardExpand || cardBackdropTailOnMain) return false
+    if (stackSize == 2) {
+        if (!activePage.shrinksToOrigin()) {
+            val slideProgress = activePage.slideEnterProgress?.invoke() ?: return false
+            if (slideProgress < 1f) return false
+        }
+        if (activePage.isCardExpandRoute()) {
+            val cardProgress = activePage.cardEnterProgress?.invoke() ?: return false
+            if (cardProgress < 1f) return false
+        }
+    }
+    return true
+}
+
+/**
+ * Resolves the active display slots from [stack]. Hosting [Route.ImageView] in its own overlay
+ * slot keeps the underlying page live without cloning it into [RevealedRoute].
+ */
+internal fun resolveNavLayers(stack: List<BackStackEntry>, wide: Boolean): NavLayers {
+    val top = stack.lastOrNull()
+    val imageOverlay = top?.takeIf { it.route is Route.ImageView }
+    val baseTop = if (imageOverlay != null) stack.getOrNull(stack.lastIndex - 1) else top
+    val paneEntry = baseTop?.takeIf { wide && it.route is Route.Feed }
+    val pageOverlay = if (paneEntry != null) null else baseTop?.takeIf { it !== stack.firstOrNull() }
+    return NavLayers(imageOverlay = imageOverlay, paneEntry = paneEntry, pageOverlay = pageOverlay)
+}
+
+private fun exitExpandDuration(entry: BackStackEntry): Int {
+    val base = (ExpandDurationMillis * entry.exitStartProgress).roundToInt().coerceAtLeast(1)
+    return if (entry.exitStartOffset != Offset.Zero || entry.exitStartVelocity != Offset.Zero) {
+        maxOf(base, MinFlingExitDurationMillis)
+    } else {
+        base
+    }
 }
 
 internal fun shouldSettleCardExitOnScroll(

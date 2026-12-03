@@ -16,6 +16,7 @@ import androidx.compose.ui.layout.ContentScale
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
+import coil3.network.HttpException
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -56,7 +57,15 @@ fun NetworkImage(
         filterQuality = filterQuality,
         modifier = modifier.then(placeholder),
         onSuccess = onSuccess,
-        onError = { if (attempt < lastAttempt) retry = true },
+        onError = { state ->
+            val notFound = (state.result.throwable as? HttpException)?.response?.code == 404
+            if (notFound && attempt < 2 && original != url) {
+                retry = false
+                attempt = 2
+            } else if (attempt < lastAttempt) {
+                retry = true
+            }
+        },
     )
     LaunchedEffect(retry) {
         if (!retry) return@LaunchedEffect
