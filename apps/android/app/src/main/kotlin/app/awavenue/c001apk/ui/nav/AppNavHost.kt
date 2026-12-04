@@ -823,10 +823,13 @@ fun AppNavHost(
                     }
                     val enterProgressReader: () -> Float = remember(entry, slideEnterScrim, transition, slidesIn) {
                         {
+                            // PreEnter also covers the frame the push lands on, before the slide's
+                            // first animated frame: the page is still entirely off-screen there, so
+                            // the host must keep drawing the page underneath. Requiring
+                            // transition.isRunning dropped exactly that frame — the transition had
+                            // not started yet — and one blank surface frame showed after the tap.
                             if (slidesIn && !entry.enterFastForward && !entry.popped &&
-                                transition.currentState == EnterExitState.PreEnter &&
-                                transition.targetState == EnterExitState.Visible &&
-                                transition.isRunning
+                                transition.currentState == EnterExitState.PreEnter
                             ) {
                                 slideEnterScrim.value
                             } else {
