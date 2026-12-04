@@ -46,6 +46,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.overScrollVertical
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
@@ -61,6 +62,9 @@ fun FeedList(
     header: (@Composable () -> Unit)? = null,
     // A page that offers the order from its bar menu does not repeat it as a card in the list.
     showSortCard: Boolean = true,
+    // Timeline pages return to the first row once a refresh brings new ones, the way the app's
+    // Weibo and Bilibili feeds do; other lists keep the row the reader is on.
+    returnTopOnRefresh: Boolean = false,
 ) {
     val context = LocalContext.current
     val app = LocalApp.current
@@ -135,6 +139,15 @@ fun FeedList(
         viewModel.refreshError?.let {
             Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
             viewModel.refreshError = null
+        }
+    }
+    if (returnTopOnRefresh) {
+        // The first emission is the value the list was rebuilt with; only a later one is a refresh
+        // that changed the top of the list, and jumping there on a rebuild would lose the reader's place.
+        LaunchedEffect(viewModel) {
+            snapshotFlow { viewModel.refreshSignal }.drop(1).collect {
+                listState.scrollToItem(0)
+            }
         }
     }
     LaunchedEffect(listState, viewModel) {

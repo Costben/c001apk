@@ -305,6 +305,9 @@ fun FollowScreen(
                         scrollBehavior = scrollBehavior,
                         returnTop = returnTop,
                         contentPadding = contentPadding,
+                        // A refresh on this page brings the newest follows to the top; return there
+                        // so they are seen, as the 微博 and B 站 timelines do.
+                        returnTopOnRefresh = true,
                     )
                 }
                 InPlaceSearchPanel(

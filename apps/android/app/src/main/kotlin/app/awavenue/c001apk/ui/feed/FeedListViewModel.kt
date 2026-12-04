@@ -90,6 +90,14 @@ class FeedListViewModel(
     var filteredCount by mutableStateOf(0)
         private set
 
+    /**
+     * Bumped every time a refresh brings [items] new rows at the top. A list that shows the newest
+     * row first watches this to return to its start, so the refreshed rows are what the reader sees
+     * next instead of being inserted above the position they are reading.
+     */
+    var refreshSignal by mutableStateOf(0)
+        private set
+
     private var page = 1
     private var firstItem: String? = null
     private var lastItem: String? = null
@@ -277,6 +285,9 @@ class FeedListViewModel(
                                 items = merged
                                 footer = if (reachedEnd) FooterStatus.End else FooterStatus.Idle
                             }
+                            // The refreshed rows land at the top of the list; the reader is taken back
+                            // to them, as the timeline tabs of Weibo and Bilibili do.
+                            refreshSignal++
                         } else {
                             if (isRefresh) {
                                 page = 1
