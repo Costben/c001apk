@@ -1,0 +1,596 @@
+<!doctype html>
+<html lang="zh-CN" class="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>设置图标重绘 · 对齐 BiliCO &amp; Cobo COUI</title>
+<style>
+  :root {
+    --page: #F2F3F5;
+    --page-text: #111114;
+    --page-sub: #6B6F76;
+    --bg: #FFFFFF;
+    --card: #FFFFFF;
+    --text: #000000;
+    --summary: rgba(0, 0, 0, .6);
+    --divider: #E3E3E5;
+    --chevron: #B4B4B8;
+    --blue: #0080FF;
+    --orange: #FF7700;
+    --yellow: #FFB200;
+    --green: #00BD13;
+    --red: #EB3B2F;
+    --neutral: #5C6066;
+    --accent: #3482FF;
+    --mono: #000000;
+    --panel: #FFFFFF;
+    --panel-border: #E3E3E5;
+    --seg-bg: rgba(0, 0, 0, .06);
+    --track: rgba(0, 0, 0, .16);
+    --code-bg: rgba(0, 0, 0, .06);
+    --phone-shadow: 0 24px 70px rgba(20, 24, 34, .16), 0 2px 8px rgba(20, 24, 34, .06);
+  }
+  html.dark {
+    --page: #121214;
+    --page-text: #F1F2F4;
+    --page-sub: #9A9DA3;
+    --bg: #000000;
+    --card: #242424;
+    --text: rgba(255, 255, 255, .94);
+    --summary: rgba(255, 255, 255, .5);
+    --divider: #393939;
+    --chevron: rgba(255,255,255,.4);
+    --blue: #1A8CFF;
+    --orange: #F08222;
+    --yellow: #E5A100;
+    --green: #24B232;
+    --red: #EB493D;
+    --neutral: #9EA4AD;
+    --accent: #277AF7;
+    --mono: #F2F2F2;
+    --panel: #1E1E20;
+    --panel-border: #393939;
+    --seg-bg: rgba(255, 255, 255, .08);
+    --track: rgba(255, 255, 255, .20);
+    --code-bg: rgba(255, 255, 255, .08);
+    --phone-shadow: 0 24px 70px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .4);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    font-family: "OPPO Sans", "HarmonyOS Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--page);
+    color: var(--page-text);
+    -webkit-font-smoothing: antialiased;
+    transition: background .2s ease, color .2s ease;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 34px 26px 70px; }
+  .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; flex-wrap: wrap; margin-bottom: 26px; }
+  .head h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: -.02em; }
+  .head p { margin: 0; font-size: 13px; color: var(--page-sub); }
+  .head .meta { font-size: 12px; color: var(--page-sub); margin-top: 8px; }
+  .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .seg { display: inline-flex; padding: 3px; background: var(--seg-bg); border-radius: 11px; }
+  .seg button {
+    appearance: none; border: 0; background: transparent; color: var(--page-sub);
+    font: inherit; font-size: 13px; padding: 7px 14px; border-radius: 8px; cursor: pointer;
+  }
+  .seg button.on { background: var(--bg); color: var(--page-text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .ghost {
+    appearance: none; border: 1px solid var(--panel-border);
+    background: transparent; color: var(--page-text); font: inherit; font-size: 13px;
+    padding: 8px 14px; border-radius: 10px; cursor: pointer;
+  }
+  .stage { display: flex; gap: 34px; align-items: flex-start; flex-wrap: wrap; }
+  .phones { display: flex; gap: 26px; flex-wrap: wrap; }
+  .phone-wrap { display: flex; flex-direction: column; gap: 10px; }
+  .phone-cap { font-size: 12px; color: var(--page-sub); padding-left: 6px; }
+  .phone {
+    width: 392px; background: var(--bg); border-radius: 36px; overflow: hidden;
+    border: 1px solid var(--panel-border);
+    box-shadow: var(--phone-shadow); padding-bottom: 18px; position: relative; min-height: 775px;
+    transition: background .2s ease;
+  }
+  html:not(.dark) .phone { background: #F7F7F7; }
+  .statusbar { height: 42px; display: flex; align-items: center; justify-content: space-between; padding: 0 26px; font-size: 12px; font-weight: 600; color: var(--text); }
+  .statusbar .right { display: flex; align-items: center; gap: 5px; }
+  .statusbar .bat { width: 22px; height: 11px; border: 1.4px solid currentColor; border-radius: 3px; position: relative; opacity: .85; }
+  .statusbar .bat::after { content: ""; position: absolute; inset: 2px 4px 2px 2px; background: currentColor; border-radius: 1px; }
+  .appbar { height: 52px; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 16px; color: var(--text); }
+  .appbar .back { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; }
+  .appbar .back::before { content: ""; width: 9px; height: 9px; border-left: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); border-radius: 1px; }
+  .appbar .title { font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
+  .appbar .more { margin-left: auto; width: 30px; height: 30px; display: grid; place-items: center; color: var(--text); }
+  .appbar .more i { width: 4px; height: 4px; border-radius: 50%; background: currentColor; box-shadow: 0 -6px 0 currentColor, 0 6px 0 currentColor; }
+  .group-title { font-size: 13px; color: var(--summary); margin: 20px 26px 8px; }
+  .card { margin: 0 12px; background: var(--card); border-radius: 22px; overflow: hidden; }
+  .row { display: flex; align-items: center; gap: 14px; padding: 13px 16px; position: relative; min-height: 58px; }
+  .row + .row::before { content: ""; position: absolute; left: 16px; right: 0; top: 0; height: .6px; background: var(--divider); }
+  .row.has-lead + .row.has-lead::before { left: 54px; }
+  .lead { width: 24px; height: 24px; flex: none; display: grid; place-items: center; }
+  .lead svg { display: block; }
+  .label { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+  .label .t { font-size: 16px; line-height: 1.25; color: var(--text); }
+  .label .s { font-size: 12px; line-height: 1.35; color: var(--summary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chev { width: 7px; height: 7px; border-top: 1.6px solid var(--chevron); border-right: 1.6px solid var(--chevron); transform: rotate(45deg); flex: none; margin-left: 4px; }
+  .switch { width: 44px; height: 26px; border-radius: 13px; background: var(--track); position: relative; flex: none; }
+  .switch::after { content: ""; position: absolute; width: 20px; height: 20px; border-radius: 50%; background: #fff; top: 3px; left: 3px; box-shadow: 0 1px 2px rgba(0,0,0,.18); }
+  .switch.on { background: var(--accent); }
+  .switch.on::after { left: 21px; }
+  .value { font-size: 14px; color: var(--summary); flex: none; }
+
+  .notes { flex: 1; min-width: 300px; max-width: 460px; display: flex; flex-direction: column; gap: 18px; }
+  .panel { background: var(--panel); border: 1px solid var(--panel-border); border-radius: 18px; padding: 18px 20px; }
+  .panel h2 { margin: 0 0 8px; font-size: 15px; }
+  .panel p { margin: 0 0 10px; font-size: 13px; line-height: 1.65; color: var(--page-sub); }
+  .panel p:last-child { margin-bottom: 0; }
+  .tint-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+  .tint { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--page-sub); }
+  .tint i { width: 12px; height: 12px; border-radius: 4px; background: currentColor; }
+  .tint.blue i { color: var(--blue); } .tint.orange i { color: var(--orange); }
+  .tint.green i { color: var(--green); } .tint.neutral i { color: var(--neutral); }
+  .t-blue { color: var(--blue); } .t-orange { color: var(--orange); } .t-yellow { color: var(--yellow); }
+  .t-green { color: var(--green); } .t-red { color: var(--red); } .t-neutral { color: var(--neutral); }
+  .mode-mono .t-blue, .mode-mono .t-orange, .mode-mono .t-yellow, .mode-mono .t-green, .mode-mono .t-red, .mode-mono .t-neutral { color: var(--mono); }
+  .mode-accent .t-blue, .mode-accent .t-orange, .mode-accent .t-yellow, .mode-accent .t-green, .mode-accent .t-red, .mode-accent .t-neutral { color: var(--accent); }
+
+  .bigicons { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px 10px; margin-top: 10px; }
+  .bigicon { display: flex; flex-direction: column; align-items: center; gap: 7px; font-size: 11px; color: var(--page-sub); text-align: center; }
+
+  .compare { margin-top: 40px; }
+  .compare > h2 { font-size: 16px; margin: 0 0 4px; }
+  .compare > p { margin: 0 0 16px; font-size: 12px; color: var(--page-sub); }
+  .compare-grid { display: grid; grid-template-columns: repeat(3, minmax(260px, 1fr)); gap: 16px; }
+  .vcard { background: var(--card); border: 1px solid var(--panel-border); border-radius: 18px; padding: 16px 18px; }
+  .vcard h3 { margin: 0 0 4px; font-size: 14px; }
+  .vcard .sub { margin: 0 0 14px; font-size: 11.5px; color: var(--page-sub); }
+  .vgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px 8px; }
+  .vitem { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 11px; color: var(--page-sub); text-align: center; }
+  .vitem .ico { height: 34px; display: grid; place-items: center; }
+
+  .foot { margin-top: 36px; font-size: 12px; color: var(--page-sub); line-height: 1.7; }
+  .foot code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; padding: 1px 5px; border-radius: 5px; background: var(--code-bg); }
+  @media (max-width: 900px) {
+    .phone { width: min(392px, calc(100vw - 48px)); }
+    .compare-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1>设置图标重绘 · ColorOS 17 面性双色</h1>
+      <p>对齐 BiliCO（NavAndMeIcons）与 Cobo COUI（MeIcons）：24dp 纯矢量双色、0.38 辅层、严格 EvenOdd 负空间挖空</p>
+      <div class="meta">一级设置页保留语义色双色图标；二级设置页保持无图标纯文字行</div>
+    </div>
+    <div class="controls">
+      <div class="seg" id="modeSeg">
+        <button data-mode="colorful" class="on">彩色（默认）</button>
+        <button data-mode="mono">黑白</button>
+        <button data-mode="accent">强调色</button>
+      </div>
+      <button class="ghost" id="themeBtn">切换深色</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="phones" id="phonesWrap">
+      <div class="phone-wrap">
+        <div class="phone" id="phoneRoot">
+          <div class="statusbar"><span>17:45</span><span class="right">5G<i class="bat"></i></span></div>
+          <div class="appbar"><span class="back"></span><span class="title">设置</span><span class="more"><i></i></span></div>
+
+          <div class="group-title">账号</div>
+          <div class="card">
+            <div class="row has-lead">
+              <span class="lead t-blue" data-icon="accounts"></span>
+              <div class="label"><span class="t">账号管理</span><span class="s">已保存 1 个账号 · 切换、添加或移除</span></div>
+              <span class="chev"></span>
+            </div>
+          </div>
+
+          <div class="group-title">设置</div>
+          <div class="card">
+            <div class="row has-lead">
+              <span class="lead t-orange" data-icon="appearance"></span>
+              <div class="label"><span class="t">外观与字号</span><span class="s">默认 · 跟随系统 · 1.00x</span></div>
+              <span class="chev"></span>
+            </div>
+            <div class="row has-lead">
+              <span class="lead t-blue" data-icon="browse"></span>
+              <div class="label"><span class="t">列表与浏览</span><span class="s">首页入口、浏览历史与“我的”页面</span></div>
+              <span class="chev"></span>
+            </div>
+            <div class="row has-lead">
+              <span class="lead t-green" data-icon="follow"></span>
+              <div class="label"><span class="t">关注与内容</span><span class="s">悄悄关注、黑名单与内容过滤</span></div>
+              <span class="chev"></span>
+            </div>
+            <div class="row has-lead">
+              <span class="lead t-orange" data-icon="interaction"></span>
+              <div class="label"><span class="t">交互与触感</span><span class="s">返回手势、点击与振动反馈</span></div>
+              <span class="chev"></span>
+            </div>
+            <div class="row has-lead">
+              <span class="lead t-neutral" data-icon="update"></span>
+              <div class="label"><span class="t">应用与更新</span><span class="s">自动检查更新 · 安装方式与清理缓存</span></div>
+              <span class="chev"></span>
+            </div>
+            <div class="row has-lead">
+              <span class="lead t-blue" data-icon="device"></span>
+              <div class="label"><span class="t">协议与设备</span><span class="s">LG 269355</span></div>
+              <span class="chev"></span>
+            </div>
+          </div>
+
+          <div class="group-title">关于</div>
+          <div class="card">
+            <div class="row has-lead">
+              <span class="lead t-neutral" data-icon="about"></span>
+              <div class="label"><span class="t">关于 c001apk</span><span class="s">2.2.3-pre(20203)</span></div>
+              <span class="chev"></span>
+            </div>
+          </div>
+        </div>
+        <div class="phone-cap">一级设置页 · 24dp 双色图标</div>
+      </div>
+
+      <div class="phone-wrap">
+        <div class="phone" id="phoneSub">
+          <div class="statusbar"><span>17:45</span><span class="right">5G<i class="bat"></i></span></div>
+          <div class="appbar"><span class="back"></span><span class="title">外观与字号</span></div>
+
+          <div class="group-title">主题</div>
+          <div class="card">
+            <div class="row">
+              <div class="label"><span class="t">动态取色</span></div>
+              <span class="switch on"></span>
+            </div>
+            <div class="row">
+              <div class="label"><span class="t">主题颜色</span></div>
+              <span class="value">默认</span>
+            </div>
+            <div class="row">
+              <div class="label"><span class="t">深色模式</span></div>
+              <span class="value">跟随系统</span>
+            </div>
+          </div>
+
+          <div class="group-title">显示</div>
+          <div class="card">
+            <div class="row">
+              <div class="label"><span class="t">字体大小</span></div>
+              <span class="value">1.00x</span>
+            </div>
+            <div class="row">
+              <div class="label"><span class="t">显示表情</span></div>
+              <span class="switch on"></span>
+            </div>
+            <div class="row">
+              <div class="label"><span class="t">浏览图片</span></div>
+              <span class="value">默认</span>
+            </div>
+            <div class="row">
+              <div class="label"><span class="t">实况图自动播放</span><span class="s">进入或滑动到实况图时自动播放一次</span></div>
+              <span class="switch on"></span>
+            </div>
+            <div class="row">
+              <div class="label"><span class="t">实况图播放声音</span></div>
+              <span class="switch"></span>
+            </div>
+          </div>
+        </div>
+        <div class="phone-cap">二级设置页 · 纯净无图标行</div>
+      </div>
+    </div>
+
+    <aside class="notes">
+      <div class="panel">
+        <h2>设计语言对齐</h2>
+        <p>摒弃前版“线性混填/无镂空叠色”的问题，完整对齐 BiliCO（<code>NavAndMeIcons</code>）与 Cobo COUI（<code>MeIcons</code>）的 ColorOS 17 规范：</p>
+        <p>统一 24dp 视口、约 18dp 视觉框、圆润超椭圆/大圆角、38% 辅层 + 100% 主层，所有叠层严格使用 <code>EvenOdd</code> 负空间镂空，绝不半透明脏叠。</p>
+        <div class="tint-row">
+          <span class="tint blue"><i></i>Blue 账号 / 浏览 / 设备</span>
+          <span class="tint orange"><i></i>Orange 外观 / 交互</span>
+          <span class="tint green"><i></i>Green 关注与内容</span>
+          <span class="tint neutral"><i></i>Neutral 更新 / 关于</span>
+        </div>
+      </div>
+      <div class="panel">
+        <h2>72px 放大检视</h2>
+        <div class="bigicons" id="bigicons"></div>
+      </div>
+      <div class="panel">
+        <h2>与同门项目的复用与一致性</h2>
+        <p><strong>账号管理</strong>直接复用 Cobo <code>AccountSettings</code> 头像几何；<strong>交互与触感</strong>复用 Cobo <code>DisplaySettings</code> 三轨分断滑杆；<strong>列表与浏览</strong>延续 <code>Statuses</code> 圆角卡片与胶囊行；<strong>关注与内容</strong>采用圆润盾牌镂空双瓣实心爱心；<strong>外观</strong>重绘为三色点调色盘；<strong>更新</strong>为圆角方框向上箭头；<strong>设备</strong>采用统一极性的 38% 圆角宽机身配 100% 灵动胶囊与底部横条。</p>
+      </div>
+    </aside>
+  </div>
+
+  <section class="compare">
+    <h2>跨项目同系对照（c001apk · 微博 Cobo · 哔哩哔哩 BiliCO）</h2>
+    <p>并排检查字重、圆角、视觉框与双色透明度是否处于同一套视觉体系（已按对应项目真实几何导出）。</p>
+    <div class="compare-grid" id="compareGrid"></div>
+  </section>
+
+  <div class="foot">
+    预览文件：<code>preview/settings-icons/index.html</code> · 颜色与规范来源：COUI 17 <code>docs/guide/colors.md</code>、<code>docs/guide/specification.md</code>
+  </div>
+</div>
+
+<script>
+function circlePath(cx, cy, r) {
+  return `M${cx - r},${cy} A${r},${r} 0 1,0 ${cx + r},${cy} A${r},${r} 0 1,0 ${cx - r},${cy} Z`;
+}
+function rr(x, y, w, h, r) {
+  const rad = Math.min(r, Math.min(w, h) / 2);
+  const x2 = x + w, y2 = y + h;
+  return `M${x + rad},${y} H${x2 - rad} A${rad},${rad} 0 0,1 ${x2},${y + rad} V${y2 - rad} ` +
+         `A${rad},${rad} 0 0,1 ${x2 - rad},${y2} H${x + rad} A${rad},${rad} 0 0,1 ${x},${y2 - rad} ` +
+         `V${y + rad} A${rad},${rad} 0 0,1 ${x + rad},${y} Z`;
+}
+
+// 1) c001apk 设置页重绘 8 枚双色图标
+const C001_ICONS = (() => {
+  // accounts: 复用 Cobo AccountSettings 实心圆头 + 柔透肩部
+  const accounts = {
+    tint: 't-blue',
+    label: '账号管理',
+    layers: [
+      { d: 'M3.5,18.7C3.5,15.05 7.05,13.05 12.0,13.05C16.95,13.05 20.5,15.05 20.5,18.7C20.5,20.45 19.3,21.6 17.25,21.6H6.75C4.7,21.6 3.5,20.45 3.5,18.7Z', a: 0.38 },
+      { d: circlePath(12, 7.25, 4.0), a: 1 }
+    ]
+  };
+
+  // appearance: ColorOS 圆润调色盘 + 3枚实心大色点 (EvenOdd 严格挖空，柔和弧度握把)
+  const paletteBody = 'M12.0,2.7C17.45,2.7 21.3,6.45 21.3,11.35C21.3,13.65 19.65,14.85 17.5,14.85' +
+    'C15.55,14.85 14.45,15.85 14.45,17.65C14.45,19.75 13.15,21.3 10.75,21.3' +
+    'C5.95,21.3 2.7,17.25 2.7,12.0C2.7,6.65 6.75,2.7 12.0,2.7Z';
+  const dot1 = circlePath(7.65, 13.7, 1.85);
+  const dot2 = circlePath(9.35, 8.15, 1.85);
+  const dot3 = circlePath(15.15, 8.65, 1.85);
+  const appearance = {
+    tint: 't-orange',
+    label: '外观与字号',
+    layers: [
+      { d: paletteBody + dot1 + dot2 + dot3, a: 0.38, evenOdd: true },
+      { d: dot1 + dot2 + dot3, a: 1 }
+    ]
+  };
+
+  // browse: 延续 Cobo Statuses 圆角卡片（头部横条 + 两条长短渐进点线列表）
+  const browseCard = rr(3.6, 2.8, 16.8, 18.4, 4.2);
+  const bHead = rr(6.9, 6.7, 10.2, 1.95, 0.975);
+  const bDot1 = circlePath(7.9, 12.0, 1.0);
+  const bRow1 = rr(10.45, 11.025, 6.65, 1.95, 0.975);
+  const bDot2 = circlePath(7.9, 16.3, 1.0);
+  const bRow2 = rr(10.45, 15.325, 4.85, 1.95, 0.975);
+  const bFg = bHead + bDot1 + bRow1 + bDot2 + bRow2;
+  const browse = {
+    tint: 't-blue',
+    label: '列表与浏览',
+    layers: [
+      { d: browseCard + bFg, a: 0.38, evenOdd: true },
+      { d: bFg, a: 1 }
+    ]
+  };
+
+  // follow: 圆润盾牌（过滤保护）+ 深V双瓣实心爱心（关注）
+  const shield = 'M12.0,2.7C12.45,2.7 12.9,2.82 13.35,3.02L18.55,5.15' +
+    'C19.58,5.58 20.2,6.52 20.2,7.65V12.35C20.2,16.55 16.95,19.45 12.9,21.15' +
+    'C12.32,21.39 11.68,21.39 11.1,21.15C7.05,19.45 3.8,16.55 3.8,12.35V7.65' +
+    'C3.8,6.52 4.42,5.58 5.45,5.15L10.65,3.02C11.1,2.82 11.55,2.7 12.0,2.7Z';
+  const heartInner = 'M12.0,9.55C11.48,8.4 10.55,7.85 9.55,7.85C8.2,7.85 7.25,8.9 7.25,10.3' +
+    'C7.25,12.65 9.9,14.55 11.6,15.95C11.83,16.14 12.17,16.14 12.4,15.95' +
+    'C14.1,14.55 16.75,12.65 16.75,10.3C16.75,8.9 15.8,7.85 14.45,7.85' +
+    'C13.45,7.85 12.52,8.4 12.0,9.55Z';
+  const follow = {
+    tint: 't-green',
+    label: '关注与内容',
+    layers: [
+      { d: shield + heartInner, a: 0.38, evenOdd: true },
+      { d: heartInner, a: 1 }
+    ]
+  };
+
+  // interaction: 复用 Cobo DisplaySettings 三轨分断滑杆 + 实心圆点
+  const tracks = rr(3.2, 5.2, 8.2, 2.0, 1.0) + rr(18.6, 5.2, 2.2, 2.0, 1.0) +
+                 rr(3.2, 11.0, 2.2, 2.0, 1.0) + rr(12.6, 11.0, 8.2, 2.0, 1.0) +
+                 rr(3.2, 16.8, 7.2, 2.0, 1.0) + rr(17.6, 16.8, 3.2, 2.0, 1.0);
+  const knobs = circlePath(15.0, 6.2, 2.55) + circlePath(9.0, 12.0, 2.55) + circlePath(14.0, 17.8, 2.55);
+  const interaction = {
+    tint: 't-orange',
+    label: '交互与触感',
+    layers: [
+      { d: tracks, a: 0.38 },
+      { d: knobs, a: 1 }
+    ]
+  };
+
+  // update: 应用圆角方框 + 实心向上更新箭头 (Cobo UpdateSettings 同源箭头，加长竖杆做光学居中)
+  const appBox = rr(3.0, 3.0, 18.0, 18.0, 5.2);
+  const upArrow = 'M12.0,7.05C12.32,7.05 12.62,7.18 12.84,7.41L16.2,10.78' +
+    'C16.65,11.23 16.65,11.96 16.2,12.41C15.75,12.86 15.02,12.86 14.57,12.41' +
+    'L13.15,10.99V16.95C13.15,17.59 12.64,18.1 12.0,18.1' +
+    'C11.36,18.1 10.85,17.59 10.85,16.95V10.99L9.43,12.41' +
+    'C8.98,12.86 8.25,12.86 7.8,12.41C7.35,11.96 7.35,11.23 7.8,10.78' +
+    'L11.16,7.41C11.38,7.18 11.68,7.05 12.0,7.05Z';
+  const update = {
+    tint: 't-neutral',
+    label: '应用与更新',
+    layers: [
+      { d: appBox + upArrow, a: 0.38, evenOdd: true },
+      { d: upArrow, a: 1 }
+    ]
+  };
+
+  // device: 对齐家族双色层级 — 38% 柔和圆角宽机身 + 100% 顶部灵动岛胶囊与底部 Home 横条（EvenOdd 挖空）
+  const phoneBody = rr(5.2, 2.5, 13.6, 19.0, 3.4);
+  const speakerPill = rr(9.6, 5.1, 4.8, 1.6, 0.8);
+  const homePill = rr(8.9, 17.4, 6.2, 1.6, 0.8);
+  const deviceFg = speakerPill + homePill;
+  const device = {
+    tint: 't-blue',
+    label: '协议与设备',
+    layers: [
+      { d: phoneBody + deviceFg, a: 0.38, evenOdd: true },
+      { d: deviceFg, a: 1 }
+    ]
+  };
+
+  // about: 复用 Cobo 9.5 圆盘 + EvenOdd i 字标
+  const iDot = circlePath(12, 7.55, 1.3);
+  const iStem = rr(10.85, 10.45, 2.3, 6.95, 1.15);
+  const about = {
+    tint: 't-neutral',
+    label: '关于',
+    layers: [
+      { d: circlePath(12, 12, 9.5) + iDot + iStem, a: 0.38, evenOdd: true },
+      { d: iDot + iStem, a: 1 }
+    ]
+  };
+
+  return { accounts, appearance, browse, follow, interaction, update, device, about };
+})();
+
+// 2) Cobo COUI (微博) 与 BiliCO (哔哩哔哩) 同门参考集（真实路径）
+const COBO_REFS = [
+  { label: 'Account', tint: 't-blue', layers: C001_ICONS.accounts.layers },
+  { label: 'Display', tint: 't-orange', layers: C001_ICONS.interaction.layers },
+  { label: 'Statuses', tint: 't-blue', layers: (() => {
+    const b1 = rr(7.3, 7.1, 9.4, 1.9, 0.95), b2 = rr(7.3, 11.05, 9.4, 1.9, 0.95), b3 = rr(7.3, 15.0, 6.2, 1.9, 0.95);
+    const bars = b1 + b2 + b3;
+    return [{ d: rr(3.8, 2.8, 16.4, 18.4, 4.0) + bars, a: 0.38, evenOdd: true }, { d: bars, a: 1 }];
+  })() },
+  { label: 'MyLikes', tint: 't-red', layers: (() => {
+    const heart = 'M12.0,6.15C10.9,4.6 9.3,3.75 7.5,3.75C4.75,3.75 2.6,5.9 2.6,8.65C2.6,13.2 7.45,17.0 11.1,19.75C11.63,20.15 12.37,20.15 12.9,19.75C16.55,17.0 21.4,13.2 21.4,8.65C21.4,5.9 19.25,3.75 16.5,3.75C14.7,3.75 13.1,4.6 12.0,6.15Z';
+    const check = 'M9.11,11.09L11.0,12.99L15.09,8.89A1.0,1.0 0 0,1 16.51,10.31L11.71,15.11C11.32,15.5 10.68,15.5 10.29,15.11L7.69,12.51A1.0,1.0 0 0,1 9.11,11.09Z';
+    return [{ d: heart + check, a: 0.38, evenOdd: true }, { d: check, a: 1 }];
+  })() },
+  { label: 'Drafts', tint: 't-orange', layers: [
+    { d: 'M7.2,5.4H13.7C14.25,5.4 14.52,6.06 14.14,6.45L10.3,10.29C9.92,10.67 9.65,11.14 9.5,11.65L8.95,13.53C8.65,14.56 9.6,15.51 10.63,15.21L12.6,14.63C13.1,14.48 13.56,14.21 13.93,13.84L17.55,10.22C17.94,9.83 18.6,10.11 18.6,10.66V16.8A4.0,4.0 0 0,1 14.6,20.8H7.2A4.0,4.0 0 0,1 3.2,16.8V9.4A4.0,4.0 0 0,1 7.2,5.4Z', a: 0.38 },
+    { d: 'M19.4,2.8A1.273,1.273 0 0,1 21.2,4.6L13.6,12.2L10.45,13.5C9.88,13.74 9.46,13.32 9.7,12.75L11.8,10.4L19.4,2.8Z', a: 1 }
+  ] },
+  { label: 'Update', tint: 't-neutral', layers: [
+    { d: circlePath(12, 12, 9.5) + C001_ICONS.update.layers[1].d, a: 0.38, evenOdd: true },
+    { d: C001_ICONS.update.layers[1].d, a: 1 }
+  ] },
+  { label: 'Feed', tint: 't-green', layers: [
+    { d: 'M2.4,11.1C2.4,9.5 2.98,8.7 4.22,7.66L10.08,2.74C11.18,1.82 12.82,1.82 13.92,2.74L19.78,7.66C21.02,8.7 21.6,9.5 21.6,11.1V17.6C21.6,20.2 20.2,21.6 17.6,21.6H15.3V16.4C15.3,14.58 13.82,13.1 12.0,13.1C10.18,13.1 8.7,14.58 8.7,16.4V21.6H6.4C3.8,21.6 2.4,20.2 2.4,17.6V11.1Z', a: 0.38 },
+    { d: 'M9.6,16.5C9.6,15.17 10.67,14.1 12.0,14.1C13.33,14.1 14.4,15.17 14.4,16.5V21.6H9.6V16.5Z', a: 1 }
+  ] },
+  { label: 'ReadLater', tint: 't-blue', layers: (() => {
+    const bm = 'M6.2,3.6H17.8C18.9,3.6 19.6,4.35 19.6,5.5V20.0C19.6,20.55 19.0,20.9 18.55,20.6L12.0,16.65L5.45,20.6C5.0,20.9 4.4,20.55 4.4,20.0V5.5C4.4,4.35 5.1,3.6 6.2,3.6Z';
+    const bars = rr(8.1, 7.6, 7.8, 1.85, 0.925) + rr(8.1, 11.2, 5.4, 1.85, 0.925);
+    return [{ d: bm + bars, a: 0.38, evenOdd: true }, { d: bars, a: 1 }];
+  })() }
+];
+
+const BILI_REFS = [
+  { label: 'History', tint: 't-blue', layers: (() => {
+    const h = 'M12,7.2C12.55,7.2 13,7.65 13,8.2V11.58L15.8,13.28C16.27,13.56 16.42,14.16 16.14,14.63C15.86,15.1 15.26,15.25 14.79,14.97L11.5,12.98C11.19,12.79 11,12.46 11,12.1V8.2C11,7.65 11.45,7.2 12,7.2Z';
+    return [{ d: circlePath(12, 12, 9.5) + h, a: 0.38, evenOdd: true }, { d: h, a: 1 }];
+  })() },
+  { label: 'Message', tint: 't-green', layers: [
+    { d: rr(2.4, 4.6, 19.2, 14.8, 4.0), a: 0.38 },
+    { d: 'M3.2,6.8C3.65,5.45 4.92,4.6 6.4,4.6H17.6C19.08,4.6 20.35,5.45 20.8,6.8L13.3,12.25C12.52,12.82 11.48,12.82 10.7,12.25L3.2,6.8Z', a: 1 }
+  ] },
+  { label: 'Favorites', tint: 't-yellow', layers: (() => {
+    const folder = 'M2.5,7.2C2.5,5.1 4.1,3.5 6.2,3.5H9.1C10.15,3.5 11.1,4.02 11.68,4.88L12.4,5.95H17.8C19.9,5.95 21.5,7.55 21.5,9.65V16.8C21.5,18.9 19.9,20.5 17.8,20.5H6.2C4.1,20.5 2.5,18.9 2.5,16.8V7.2Z';
+    const star = 'M11.55,9.15C11.75,8.72 12.25,8.72 12.45,9.15L13.45,11.22L15.72,11.55C16.18,11.62 16.36,12.18 16.03,12.5L14.39,14.1L14.78,16.36C14.86,16.82 14.38,17.16 13.97,16.95L12,15.9L10.03,16.95C9.62,17.16 9.14,16.82 9.22,16.36L9.61,14.1L7.97,12.5C7.64,12.18 7.82,11.62 8.28,11.55L10.55,11.22L11.55,9.15Z';
+    return [{ d: folder + star, a: 0.38, evenOdd: true }, { d: star, a: 1 }];
+  })() },
+  { label: 'WatchLater', tint: 't-orange', layers: (() => {
+    const bar = rr(6.5, 8.4, 2.0, 7.2, 1.0);
+    const play = 'M10.2,9.15C10.2,8.42 11.0,7.98 11.62,8.36L16.35,11.2C16.96,11.57 16.96,12.43 16.35,12.8L11.62,15.64C11.0,16.02 10.2,15.58 10.2,14.85V9.15Z';
+    return [{ d: rr(2.6, 4.2, 18.8, 15.6, 4.4) + bar + play, a: 0.38, evenOdd: true }, { d: bar + play, a: 1 }];
+  })() },
+  { label: 'Downloads', tint: 't-blue', layers: [
+    { d: rr(3.1, 15.2, 17.8, 5.6, 2.6), a: 0.38 },
+    { d: 'M12,2.6C12.62,2.6 13.12,3.1 13.12,3.72V11.05L15.45,8.72C15.88,8.28 16.6,8.28 17.03,8.72C17.46,9.15 17.46,9.86 17.03,10.3L12.78,14.55C12.35,14.98 11.65,14.98 11.22,14.55L6.97,10.3C6.54,9.86 6.54,9.15 6.97,8.72C7.4,8.28 8.12,8.28 8.55,8.72L10.88,11.05V3.72C10.88,3.1 11.38,2.6 12,2.6Z', a: 1 }
+  ] },
+  { label: 'Follow', tint: 't-blue', layers: [
+    { d: circlePath(15.8, 8.2, 2.9) + 'M14.2,13.6C17.8,13.6 21.2,15.1 21.2,18.0C21.2,19.3 20.3,20.1 18.8,20.1H15.2Z', a: 0.38 },
+    { d: circlePath(9.2, 7.6, 3.6) + 'M2.6,18.2C2.6,14.8 5.6,13.1 9.2,13.1C12.8,13.1 15.8,14.8 15.8,18.2C15.8,19.8 14.7,20.8 12.9,20.8H5.5C3.7,20.8 2.6,19.8 2.6,18.2Z', a: 1 }
+  ] },
+  { label: 'Settings', tint: 't-neutral', layers: (() => {
+    const g = 'M9.226,5.302Q9.586,3.85 10.223,2.413Q12.0,1.9 13.777,2.413Q14.414,3.85 14.774,5.302Q15.55,5.851 16.414,6.248Q17.851,5.834 19.414,5.668Q20.747,6.95 21.191,8.745Q20.265,10.016 19.188,11.054Q19.1,12.0 19.188,12.946Q20.265,13.984 21.191,15.255Q20.747,17.05 19.414,18.332Q17.851,18.166 16.414,17.752Q15.55,18.149 14.774,18.698Q14.414,20.15 13.777,21.587Q12.0,22.1 10.223,21.587Q9.586,20.15 9.226,18.698Q8.45,18.149 7.586,17.752Q6.149,18.166 4.586,18.332Q3.253,17.05 2.809,15.255Q3.735,13.984 4.812,12.946Q4.9,12.0 4.812,11.054Q3.735,10.016 2.809,8.745Q3.253,6.95 4.586,5.668Q6.149,5.834 7.586,6.248Q8.45,5.851 9.226,5.302Z';
+    const hole = circlePath(12, 12, 3.85);
+    return [{ d: g + hole, a: 1, evenOdd: true }, { d: hole, a: 0.34 }];
+  })() },
+  { label: 'Logout', tint: 't-red', layers: [
+    { d: rr(3.2, 3.4, 10.4, 17.2, 3.6), a: 0.38 },
+    { d: 'M9.0,10.8H16.2V8.5C16.2,7.75 17.08,7.35 17.65,7.85L20.9,11.15C21.35,11.62 21.35,12.38 20.9,12.85L17.65,16.15C17.08,16.65 16.2,16.25 16.2,15.5V13.2H9.0C8.34,13.2 7.8,12.66 7.8,12.0C7.8,11.34 8.34,10.8 9.0,10.8Z', a: 1 }
+  ] }
+];
+
+function renderSvg(layers, size) {
+  const inner = layers.map(l => {
+    const rule = l.evenOdd ? ' fill-rule="evenodd"' : '';
+    const op = l.a < 1 ? ` fill-opacity="${l.a}"` : '';
+    return `<path d="${l.d}" fill="currentColor"${op}${rule}/>`;
+  }).join('');
+  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true">${inner}</svg>`;
+}
+
+const ORDER = ['accounts', 'appearance', 'browse', 'follow', 'interaction', 'update', 'device', 'about'];
+
+function paintAll() {
+  document.querySelectorAll('[data-icon]').forEach(el => {
+    const id = el.getAttribute('data-icon');
+    el.innerHTML = renderSvg(C001_ICONS[id].layers, 24);
+  });
+
+  document.getElementById('bigicons').innerHTML = ORDER.map(id => {
+    const item = C001_ICONS[id];
+    return `<div class="bigicon"><span class="${item.tint}">${renderSvg(item.layers, 56)}</span><span>${item.label}</span></div>`;
+  }).join('');
+
+  const sets = [
+    {
+      title: 'c001apk · 设置入口（新版）',
+      sub: '本次重绘的 8 枚一级设置图标',
+      items: ORDER.map(id => C001_ICONS[id])
+    },
+    {
+      title: '微博 · Cobo COUI（MeIcons）',
+      sub: '直接参考的同门项目双色实现',
+      items: COBO_REFS
+    },
+    {
+      title: '哔哩哔哩 · BiliCO（NavAndMeIcons）',
+      sub: '直接参考的同门项目双色实现',
+      items: BILI_REFS
+    }
+  ];
+
+  document.getElementById('compareGrid').innerHTML = sets.map(s => {
+    const itemsHtml = s.items.map(it =>
+      `<div class="vitem"><span class="ico ${it.tint}">${renderSvg(it.layers, 32)}</span><span>${it.label}</span></div>`
+    ).join('');
+    return `<div class="vcard"><h3>${s.title}</h3><p class="sub">${s.sub}</p><div class="vgrid">${itemsHtml}</div></div>`;
+  }).join('');
+}
+
+function setMode(mode) {
+  document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+  document.body.classList.remove('mode-colorful', 'mode-mono', 'mode-accent');
+  document.body.classList.add('mode-' + mode);
+}
+
+document.getElementById('modeSeg').addEventListener('click', e => {
+  const b = e.target.closest('button[data-mode]');
+  if (b) setMode(b.dataset.mode);
+});
+
+document.getElementById('themeBtn').addEventListener('click', () => {
+  const dark = document.documentElement.classList.toggle('dark');
+  document.getElementById('themeBtn').textContent = dark ? '切换浅色' : '切换深色';
+});
+
+paintAll();
+setMode('colorful');
+</script>
+</body>
+</html>

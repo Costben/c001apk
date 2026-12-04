@@ -1,0 +1,145 @@
+package app.awavenue.c001apk.ui.settings
+
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.dp
+import app.awavenue.c001apk.ui.common.TopBarIconButton
+import app.awavenue.c001apk.ui.common.glassSource
+import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
+import app.awavenue.c001apk.ui.common.rememberHapticClick
+import app.awavenue.c001apk.ui.nav.LocalNavigator
+import app.awavenue.c001apk.ui.nav.rememberPageListState
+import app.awavenue.c001apk.ui.nav.rememberPageScrollBehavior
+import io.github.suqi8.coui.kmp.basic.BindScrollToTop
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardDefaults
+import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.Scaffold
+import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
+import io.github.suqi8.coui.kmp.blur.LocalBackdrop
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.COUISemanticIconTint
+import io.github.suqi8.coui.kmp.icon.extended.ChevronBackward
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.utils.overScrollVertical
+import java.util.Locale
+
+/** Grouped preference card using COUI 17 group corner radius and weight. */
+@Composable
+internal fun SettingsGroupCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 6.dp),
+        cornerRadius = CardDefaults.GroupCornerRadius,
+        insideMargin = PaddingValues(0.dp),
+        weight = CardDefaults.GroupWeight,
+        content = content,
+    )
+}
+
+/** The start icon every preference row on the settings pages shares. */
+@Composable
+internal fun PreferenceStartIcon(
+    icon: ImageVector,
+    tint: Color = COUITheme.colorScheme.onBackground,
+) {
+    Icon(
+        imageVector = icon,
+        contentDescription = null,
+        modifier = Modifier.size(24.dp),
+        tint = tint,
+    )
+}
+
+/** Dual-tone hub icon tinted with ColorOS 17 semantic day/night colors. */
+@Composable
+internal fun SettingsSemanticIcon(
+    icon: ImageVector,
+    semanticTint: COUISemanticIconTint,
+) {
+    val isDark = COUITheme.colorScheme.background.luminance() < 0.5f
+    PreferenceStartIcon(icon = icon, tint = semanticTint.resolve(isDark))
+}
+
+/**
+ * A settings page with the shared pinned top bar and remembered scroll position.
+ *
+ * Each page passes its own [scrollKey] so leaving and reopening it restores that page's scroll
+ * offset instead of resetting to the top.
+ */
+@Composable
+internal fun SettingsSubPage(
+    title: String,
+    scrollKey: String,
+    actions: @Composable RowScope.() -> Unit = {},
+    content: LazyListScope.() -> Unit,
+) {
+    val navigator = LocalNavigator.current
+    val scrollBehavior = rememberPageScrollBehavior(scrollKey)
+    val backdrop = rememberGlassBackdrop()
+
+    Scaffold(
+        edgeToEdge = true,
+        topBar = {
+            CompositionLocalProvider(LocalBackdrop provides backdrop) {
+                SmallTopAppBar(
+                    title = title,
+                    gradientGlass = true,
+                    scrollBehavior = scrollBehavior,
+                    navigationIcon = {
+                        TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
+                            Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                        }
+                    },
+                    actions = actions,
+                )
+            }
+        },
+    ) { innerPadding ->
+        CompositionLocalProvider(LocalBackdrop provides backdrop) {
+            val listState = rememberPageListState(scrollKey)
+            BindScrollToTop(listState)
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .glassSource(backdrop)
+                    .overScrollVertical()
+                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                contentPadding = PaddingValues(
+                    top = innerPadding.calculateTopPadding(),
+                    bottom = innerPadding.calculateBottomPadding() + 12.dp,
+                ),
+                content = content,
+            )
+        }
+    }
+}
+
+/** Byte size the way the Flutter client prints it. */
+internal fun formatSize(value: Long): String {
+    val units = listOf("B", "K", "M", "G")
+    var size = value.toDouble()
+    var index = 0
+    while (size > 1024 && index < units.size - 1) {
+        index++
+        size /= 1024
+    }
+    return String.format(Locale.US, "%.2f%s", size, units[index])
+}

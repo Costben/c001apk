@@ -52,6 +52,14 @@ sealed interface Route {
     data object Params : Route
     data object About : Route
     data object Settings : Route
+    /** 设置分类页：外观、浏览、关注与屏蔽、交互反馈、应用更新、设备信息、反馈。 */
+    data object SettingsAppearance : Route
+    data object SettingsBrowse : Route
+    data object SettingsContent : Route
+    data object SettingsInteraction : Route
+    data object SettingsUpdate : Route
+    data object SettingsDevice : Route
+    data object SettingsFeedback : Route
     data object Accounts : Route
     data object LocalFollowList : Route
     data object Drafts : Route

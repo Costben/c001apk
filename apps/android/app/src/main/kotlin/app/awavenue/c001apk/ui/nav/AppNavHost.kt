@@ -108,7 +108,14 @@ import app.awavenue.c001apk.ui.search.SearchScreen
 import app.awavenue.c001apk.ui.settings.AboutScreen
 import app.awavenue.c001apk.ui.settings.ContentFilterScreen
 import app.awavenue.c001apk.ui.settings.ParamsScreen
+import app.awavenue.c001apk.ui.settings.SettingsAppearanceScreen
+import app.awavenue.c001apk.ui.settings.SettingsBrowseScreen
+import app.awavenue.c001apk.ui.settings.SettingsContentScreen
+import app.awavenue.c001apk.ui.settings.SettingsDeviceScreen
+import app.awavenue.c001apk.ui.settings.SettingsFeedbackScreen
+import app.awavenue.c001apk.ui.settings.SettingsInteractionScreen
 import app.awavenue.c001apk.ui.settings.SettingsScreen
+import app.awavenue.c001apk.ui.settings.SettingsUpdateScreen
 import app.awavenue.c001apk.ui.settings.TwilightRulesScreen
 import app.awavenue.c001apk.ui.topic.ProductScreen
 import app.awavenue.c001apk.ui.topic.RelatedTopicsScreen
@@ -1450,6 +1457,13 @@ private fun RouteHost(route: Route) {
         Route.Params -> ParamsScreen()
         Route.About -> AboutScreen()
         Route.Settings -> SettingsScreen()
+        Route.SettingsAppearance -> SettingsAppearanceScreen()
+        Route.SettingsBrowse -> SettingsBrowseScreen()
+        Route.SettingsContent -> SettingsContentScreen()
+        Route.SettingsInteraction -> SettingsInteractionScreen()
+        Route.SettingsUpdate -> SettingsUpdateScreen()
+        Route.SettingsDevice -> SettingsDeviceScreen()
+        Route.SettingsFeedback -> SettingsFeedbackScreen()
         Route.Accounts -> AccountsScreen()
         Route.LocalFollowList -> LocalFollowListScreen()
         Route.Drafts -> DraftsScreen()

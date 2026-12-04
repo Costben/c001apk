@@ -690,21 +690,29 @@ TopBarIconButton(
 路由宿主：
 
 ```kotlin
-// ui/nav/AppNavHost.kt:580
 Route.Settings -> SettingsScreen()
+Route.SettingsAppearance -> SettingsAppearanceScreen()
+// 其余分类页同理：SettingsBrowse / SettingsContent / SettingsInteraction /
+// SettingsUpdate / SettingsDevice
 ```
 
-设置页自身是完整的 `Scaffold` + `TopAppBar`，不是 bottom sheet，也不是 dialog：
+设置根页与各分类二级页共用 `SettingsSubPage`，都是完整的 `Scaffold` + `TopAppBar`，
+不是 bottom sheet，也不是 dialog：
 
 ```kotlin
-// ui/settings/SettingsScreen.kt:113
+// ui/settings/SettingsCommon.kt
 @Composable
-fun SettingsScreen() {
+internal fun SettingsSubPage(
+    title: String,
+    scrollKey: String,
+    actions: @Composable RowScope.() -> Unit = {},
+    content: LazyListScope.() -> Unit,
+) {
     ...
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = "设置",
+            SmallTopAppBar(
+                title = title,
                 gradientGlass = true,
                 scrollBehavior = scrollBehavior,
                 navigationIcon = {
@@ -1779,7 +1787,9 @@ val labelLineHeight = 13.6.dp
 | 屏幕圆角 | `ui/nav/ExpandTransition.kt` | 117-129 |
 | 设置入口 | `ui/message/MessageScreen.kt` | 235 |
 | 设置宿主 | `ui/nav/AppNavHost.kt` | 580 |
-| 设置页 | `ui/settings/SettingsScreen.kt` | 113 |
+| 设置根页 | `ui/settings/SettingsScreen.kt` | — |
+| 设置二级页 | `ui/settings/Settings*Screen.kt` | — |
+| 二级页框架 | `ui/settings/SettingsCommon.kt` | — |
 | 发布面板：留白插值 | `ui/feed/reply/ReplyComposerSheet.kt` | 410-426 |
 | 发布面板：几何常量 | `ui/feed/reply/ReplyComposerSheet.kt` | 786-870 |
 | 底栏调用 | `ui/main/MainScreen.kt` | 210-288 |
