@@ -102,6 +102,7 @@ import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Add
 import io.github.suqi8.coui.kmp.icon.extended.ChevronBackward
 import io.github.suqi8.coui.kmp.icon.extended.More
+import io.github.suqi8.coui.kmp.icon.extended.Refresh
 import io.github.suqi8.coui.kmp.icon.extended.Search
 import io.github.suqi8.coui.kmp.overlay.OverlayListPopup
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -309,6 +310,13 @@ fun ApkScreen(packageName: String) {
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            // The page's only retry lives here, on the state that failed; a page that
+                            // loaded has nothing to refresh from the bar.
+                            if (detail == null && failure != null) {
+                                TopBarIconButton(onClick = rememberHapticClick { attempts++ }) {
+                                    Icon(COUIIcons.Refresh, contentDescription = "重试")
+                                }
+                            }
                             if (detail != null) {
                                 if (commentsOpen) {
                                     TopBarIconButton(
@@ -395,13 +403,10 @@ fun ApkScreen(packageName: String) {
                                 app = local,
                                 notListed = failureKind == ApiFailureKind.Business,
                                 message = failure.orEmpty(),
-                                onRetry = { attempts++ },
                             )
                             else -> EmptyState(
                                 title = "加载失败",
                                 subtitle = failure,
-                                actionText = "重试",
-                                onActionClick = { attempts++ },
                             )
                         }
                     }
@@ -502,7 +507,6 @@ private fun LocalApkFallback(
     app: InstalledApp,
     notListed: Boolean,
     message: String,
-    onRetry: () -> Unit,
 ) {
     val context = LocalContext.current
     val icon = remember(app) { app.icon?.toImageBitmap(240) }
@@ -510,9 +514,10 @@ private fun LocalApkFallback(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        // The same width and margin as ApkHeader's card, so the two states of this page line up.
         Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp), insideMargin = PaddingValues(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (icon != null) {
@@ -561,18 +566,18 @@ private fun LocalApkFallback(
         Spacer(Modifier.height(28.dp))
         Text(
             if (notListed) "酷安未收录该应用" else "无法获取酷安详情",
+            modifier = Modifier.padding(horizontal = 24.dp),
             style = COUITheme.textStyles.body1,
             fontWeight = FontWeight.Bold,
         )
         Spacer(Modifier.height(8.dp))
         Text(
             if (notListed) "已安装的 ${app.appName} 在酷安没有对应页面。" else message,
+            modifier = Modifier.padding(horizontal = 24.dp),
             style = COUITheme.textStyles.body2,
             color = COUITheme.colorScheme.onSurfaceVariantSummary,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(16.dp))
-        TextButton(text = "重试", onClick = onRetry)
     }
 }
 
