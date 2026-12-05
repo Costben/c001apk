@@ -21,6 +21,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,6 +62,8 @@ import io.github.suqi8.coui.kmp.overlay.OverlayAlertDialog
 fun SearchScreen(title: String, pageType: String?, pageParam: String?) {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     // True when this page was composed only to be revealed under a back gesture: a preview of the
     // page the pop will land on, not the page the user is on, so it must not open the keyboard.
     // Constant for this instance: the field clears its text when it collapses, so this cannot be
@@ -76,6 +80,8 @@ fun SearchScreen(title: String, pageType: String?, pageParam: String?) {
 
     fun submit(text: String) {
         if (text.isEmpty()) return
+        focusManager.clearFocus()
+        keyboard?.hide()
         app.searchHistory.add(text)
         navigator.push(
             Route.SearchResult(

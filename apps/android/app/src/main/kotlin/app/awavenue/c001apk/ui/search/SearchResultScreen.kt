@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -51,8 +52,10 @@ import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
 import app.awavenue.c001apk.ui.feed.FeedList
 import app.awavenue.c001apk.ui.feed.FeedListViewModel
 import app.awavenue.c001apk.ui.feed.PageLoader
+import app.awavenue.c001apk.ui.nav.LocalCurrentBackStackEntry
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.LocalPageMemory
+import app.awavenue.c001apk.ui.nav.LocalRouteTransition
 import app.awavenue.c001apk.ui.nav.pageMemoryPage
 import app.awavenue.c001apk.ui.nav.rememberPageMemoryRecorder
 import app.awavenue.c001apk.ui.nav.rememberPageScrollBehavior
@@ -149,6 +152,15 @@ fun SearchResultScreen(keyword: String, title: String, pageType: String?, pagePa
     val backdrop = rememberGlassBackdrop()
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val currentEntry = LocalCurrentBackStackEntry.current
+    val preview = LocalRouteTransition.current?.preview == true
+    val overlayAbove = preview || (currentEntry != null && navigator.stack.lastOrNull() !== currentEntry)
+    LaunchedEffect(preview, overlayAbove) {
+        if (!preview && overlayAbove) {
+            keyboard?.hide()
+            focusManager.clearFocus()
+        }
+    }
     // The bar's title is the live query: editing it and submitting re-runs the search in place,
     // keeping the tab, the content type and the order the user already chose. The field keeps its
     // own draft so typing does not reload the list on every keystroke.

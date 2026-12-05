@@ -41,10 +41,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
@@ -246,36 +250,78 @@ internal fun InPlaceSearchBar(
 ) {
     val navigator = LocalNavigator.current
     val preview = LocalRouteTransition.current?.preview == true
-    val covered = preview || (overlayAbove ?: navigator.hasOverlay)
+    val hasOverlay = overlayAbove ?: navigator.hasOverlay
+    val covered = preview || hasOverlay
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val overlayBack = LocalOverlayBackHandler.current
     val usePredictiveOverlay = covered && overlayBack?.predictiveEnabled?.invoke() == true
+    // COUI's TopAppBarSearchBar auto-requests focus and opens the IME whenever it enters
+    // composition with expanded = true. When returning to a search page that already shows
+    // results (or composing a predictive-back preview), intercept that automatic focus request
+    // until the user explicitly touches the bar.
+    var suppressAutoFocus by remember {
+        mutableStateOf(state.expanded && (state.submitted != null || covered))
+    }
+    LaunchedEffect(state.expanded, preview, hasOverlay) {
+        when {
+            !state.expanded -> suppressAutoFocus = false
+            !preview && hasOverlay -> {
+                suppressAutoFocus = true
+                keyboard?.hide()
+                focusManager.clearFocus()
+            }
+        }
+    }
     ChromeDensity {
-        TopAppBarSearchBar(
-            query = state.query,
-            onQueryChange = state::onQueryChange,
-            // The field stays open while a page is pushed over it: coming back from a feed must
-            // land on the results exactly as they were, not on a bar that collapsed and reopened.
-            expanded = state.expanded,
-            onExpandedChange = { state.expanded = it },
-            modifier = modifier,
-            placeholder = state.placeholder,
-            cancelText = "取消",
-            onSearch = state::submit,
-            onCancel = state::close,
-            searchButtonContentDescription = "搜索",
-            showSearchButton = showSearchButton,
-            backdrop = backdrop,
-            // Embedded: the bar's own material is drawn behind it, not a capsule of its own.
-            gradientColor = Color.Transparent,
-            extraActions = extraActions,
-            trailingIcon = {
-                SearchClearButton(
-                    visible = state.query.isNotEmpty(),
-                    onClick = { state.onQueryChange("") },
-                )
-            },
-            titleContent = titleContent,
-        )
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.any { it.pressed }) {
+                                suppressAutoFocus = false
+                            }
+                        }
+                    }
+                }
+                .focusProperties {
+                    canFocus = false
+                    onEnter = {
+                        if (suppressAutoFocus) cancelFocusChange()
+                    }
+                }
+                .focusTarget(),
+        ) {
+            TopAppBarSearchBar(
+                query = state.query,
+                onQueryChange = state::onQueryChange,
+                // The field stays open while a page is pushed over it: coming back from a feed must
+                // land on the results exactly as they were, not on a bar that collapsed and reopened.
+                expanded = state.expanded,
+                onExpandedChange = { state.expanded = it },
+                modifier = Modifier.fillMaxWidth(),
+                placeholder = state.placeholder,
+                cancelText = "取消",
+                onSearch = state::submit,
+                onCancel = state::close,
+                searchButtonContentDescription = "搜索",
+                showSearchButton = showSearchButton,
+                backdrop = backdrop,
+                // Embedded: the bar's own material is drawn behind it, not a capsule of its own.
+                gradientColor = Color.Transparent,
+                extraActions = extraActions,
+                trailingIcon = {
+                    SearchClearButton(
+                        visible = state.query.isNotEmpty(),
+                        onClick = { state.onQueryChange("") },
+                    )
+                },
+                titleContent = titleContent,
+            )
+        }
         BackHandler(state.expanded && !covered && state.submitted != null) {
             state.submitted = null
         }
