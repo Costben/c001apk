@@ -546,6 +546,9 @@ fun AppNavHost(
                 val mainEntry = navigator.stack.firstOrNull()
                 val tailOnMain = cardBackdropTailEntry === mainEntry &&
                     cardBackdropAnim.value > CardExpandTransitionDefaults.BACKDROP_SCRIM_THRESHOLD_ALPHA
+                val leavingCardOnMain = currentLeavingCardExpand()?.let {
+                    it.cardExpandParent() === mainEntry
+                } == true
                 return isMainScreenOccluded(
                     paneEntry = currentPaneEntry,
                     activePage = activeOverlayEntry(),
@@ -553,7 +556,7 @@ fun AppNavHost(
                     gestureEntry = gestureEntry,
                     revealing = revealing,
                     hasLeavingSlide = activeLeavingSlide() != null,
-                    hasLeavingCardExpand = currentLeavingCardExpand() != null,
+                    hasLeavingCardExpand = leavingCardOnMain,
                     cardBackdropTailOnMain = tailOnMain,
                 )
             }

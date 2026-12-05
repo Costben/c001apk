@@ -24,6 +24,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -33,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -40,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.awavenue.c001apk.data.Protocol
 import app.awavenue.c001apk.model.Entity
@@ -73,7 +77,11 @@ import app.awavenue.c001apk.ui.feed.PageLoader
 import app.awavenue.c001apk.ui.feed.reply.ReplyComposerSheet
 import app.awavenue.c001apk.ui.feed.reply.ReplyTarget
 import app.awavenue.c001apk.ui.image.imageOrigin
+import app.awavenue.c001apk.ui.nav.LocalAppBarBounds
+import app.awavenue.c001apk.ui.nav.LocalCurrentBackStackEntry
+import app.awavenue.c001apk.ui.nav.LocalFeedListState
 import app.awavenue.c001apk.ui.nav.LocalNavigator
+import app.awavenue.c001apk.ui.nav.LocalRouteTransition
 import app.awavenue.c001apk.ui.nav.Route
 import app.awavenue.c001apk.ui.nav.rememberPageListState
 import app.awavenue.c001apk.ui.nav.rememberPageScrollBehavior
@@ -130,6 +138,25 @@ private enum class AppCommentTab(val label: String) {
     }
 }
 
+/**
+ * Keeps the loaded app detail and selected tab on the BackStackEntry's ViewModelStore so
+ * predictive back reveals and card-return transitions do not re-fetch the header or drop the tab
+ * bar and feed list.
+ */
+private class ApkDetailState(val packageName: String) : ViewModel() {
+    val detail = mutableStateOf<Entity?>(null)
+    val failure = mutableStateOf<String?>(null)
+    val failureKind = mutableStateOf<ApiFailureKind?>(null)
+    val localApp = mutableStateOf<InstalledApp?>(null)
+    val tab = mutableStateOf(AppCommentTab.Reply)
+    val isFollow = mutableStateOf(false)
+    val isBlocked = mutableStateOf(false)
+    val attempts = mutableIntStateOf(0)
+    var loaded = false
+    var loadedAttempts = -1
+    var localLoaded = false
+}
+
 @Composable
 fun ApkScreen(packageName: String) {
     val app = LocalApp.current
@@ -137,26 +164,33 @@ fun ApkScreen(packageName: String) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val backdrop = rememberGlassBackdrop()
+    val appBarBounds = LocalAppBarBounds.current
+    val currentEntry = LocalCurrentBackStackEntry.current
+    val isPreview = LocalRouteTransition.current?.preview == true
     val scrollBehavior = rememberPageScrollBehavior("apk")
     SideEffect {
         scrollBehavior.state.heightOffsetLimit = 0f
         scrollBehavior.state.heightOffset = 0f
     }
     BindTopAppBarScrollReset(scrollBehavior)
-    val listState = rememberPageListState("apk")
-    BindScrollToTop(listState)
 
-    var detail by remember(packageName) { mutableStateOf<Entity?>(null) }
-    var failure by remember(packageName) { mutableStateOf<String?>(null) }
-    var failureKind by remember(packageName) { mutableStateOf<ApiFailureKind?>(null) }
-    var localApp by remember(packageName) { mutableStateOf<InstalledApp?>(null) }
-    var attempts by remember(packageName) { mutableStateOf(0) }
-    var tab by remember(packageName) { mutableStateOf(AppCommentTab.Reply) }
+    val state = viewModel(key = "apk-detail-$packageName") { ApkDetailState(packageName) }
+    var detail by state.detail
+    var failure by state.failure
+    var failureKind by state.failureKind
+    var localApp by state.localApp
+    var attempts by state.attempts
+    var tab by state.tab
+    var isFollow by state.isFollow
+    var isBlocked by state.isBlocked
     var menu by remember { mutableStateOf(false) }
     var compose by remember { mutableStateOf(false) }
 
     LaunchedEffect(packageName) {
-        localApp = withContext(Dispatchers.IO) { installedApp(context, packageName) }
+        if (!state.localLoaded) {
+            localApp = withContext(Dispatchers.IO) { installedApp(context, packageName) }
+            state.localLoaded = true
+        }
     }
 
     ObservePackageInstallEvents(context) { changedPkg ->
@@ -164,6 +198,7 @@ fun ApkScreen(packageName: String) {
         scope.launch {
             val latest = withContext(Dispatchers.IO) { installedApp(context, packageName) }
             localApp = latest
+            state.localLoaded = true
             if (latest != null) {
                 ApkDownloadManager.onPackageInstalled(context, packageName, latest.versionCode)
                 InstalledAppUpdateState.refreshIfNeeded(context, app.repository, force = true)
@@ -172,16 +207,24 @@ fun ApkScreen(packageName: String) {
     }
 
     LaunchedEffect(packageName, attempts) {
+        if (state.loaded && state.loadedAttempts == attempts) return@LaunchedEffect
         failure = null
         failureKind = null
         try {
-            detail = app.repository.appDetail(packageName)
+            val fetched = app.repository.appDetail(packageName)
+            detail = fetched
+            isFollow = fetched.userAction?.string("follow") == "1"
+            isBlocked = app.blacklist.topicBlacklist.any { fetched.title.contains(it) }
+            state.loaded = true
+            state.loadedAttempts = attempts
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             val apiFailure = ApiFailure.from(e)
             failure = apiFailure.message
             failureKind = apiFailure.kind
+            state.loaded = true
+            state.loadedAttempts = attempts
         }
     }
 
@@ -189,10 +232,6 @@ fun ApkScreen(packageName: String) {
     val appName = detail?.title.orEmpty()
     val commentStatus = detail?.apkCommentStatus() ?: 0
     val commentStatusText = detail?.string("commentStatusText").orEmpty()
-    var isFollow by remember(detail) { mutableStateOf(detail?.userAction?.string("follow") == "1") }
-    var isBlocked by remember(detail) {
-        mutableStateOf(detail != null && app.blacklist.topicBlacklist.any { appName.contains(it) })
-    }
     val commentsOpen = !isBlocked && commentStatus == 1
 
     val listViewModel = if (commentsOpen) {
@@ -205,6 +244,8 @@ fun ApkScreen(packageName: String) {
     } else {
         null
     }
+    val listState = rememberPageListState(listViewModel ?: "apk")
+    BindScrollToTop(listState)
 
     LaunchedEffect(listState, listViewModel) {
         val current = listViewModel ?: return@LaunchedEffect
@@ -261,7 +302,16 @@ fun ApkScreen(packageName: String) {
             }
             CompositionLocalProvider(LocalBackdrop provides backdrop) {
                 TwoRowTopAppBar(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned {
+                            if (!isPreview) {
+                                appBarBounds.reportPage(
+                                    currentEntry?.route ?: Route.Apk(packageName),
+                                    it.positionInRoot().y + it.size.height,
+                                )
+                            }
+                        },
                     firstRowHeight = TwoRowTopAppBarDefaults.FirstRowHeight,
                     secondRowHeight = TabRowDefaults.TabRowWithContourHeight,
                     containerColor = COUITheme.colorScheme.surface,
@@ -419,64 +469,66 @@ fun ApkScreen(packageName: String) {
                     contentPadding = innerPadding,
                     topAppBarScrollBehavior = scrollBehavior,
                 ) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .overScrollVertical()
-                            .nestedScroll(scrollBehavior.nestedScrollConnection),
-                        contentPadding = PaddingValues(
-                            top = innerPadding.calculateTopPadding() + 12.dp,
-                            bottom = innerPadding.calculateBottomPadding() + 16.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        item(contentType = "header") {
-                            ApkHeader(
-                                app = current,
-                                localApp = localApp,
-                                downloadState = downloadState,
-                                onOpenIcon = rememberHapticClick {
-                                    navigator.push(Route.ImageView(listOf(current.logo)))
-                                },
-                                onDownload = { onDownloadClick() },
-                            )
-                        }
-                        when {
-                            isBlocked -> item(contentType = "state") {
-                                StateBox { Text("已屏蔽 $appName") }
+                    CompositionLocalProvider(LocalFeedListState provides listState) {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .overScrollVertical()
+                                .nestedScroll(scrollBehavior.nestedScrollConnection),
+                            contentPadding = PaddingValues(
+                                top = innerPadding.calculateTopPadding() + 12.dp,
+                                bottom = innerPadding.calculateBottomPadding() + 16.dp,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            item(contentType = "header") {
+                                ApkHeader(
+                                    app = current,
+                                    localApp = localApp,
+                                    downloadState = downloadState,
+                                    onOpenIcon = rememberHapticClick {
+                                        navigator.push(Route.ImageView(listOf(current.logo)))
+                                    },
+                                    onDownload = { onDownloadClick() },
+                                )
                             }
-                            commentStatus != 1 -> item(contentType = "state") {
-                                StateBox { Text(commentStatusText.ifEmpty { "暂不支持评论" }) }
-                            }
-                            listViewModel != null -> when (val status = listViewModel.status) {
-                                ListStatus.Loading -> item(contentType = "state") {
-                                    StateBox { InfiniteProgressIndicator() }
+                            when {
+                                isBlocked -> item(contentType = "state") {
+                                    StateBox { Text("已屏蔽 $appName") }
                                 }
-                                ListStatus.Empty -> item(contentType = "state") {
-                                    StateBox {
-                                        EmptyState(title = "暂无内容", actionText = "刷新", onActionClick = listViewModel::refresh)
+                                commentStatus != 1 -> item(contentType = "state") {
+                                    StateBox { Text(commentStatusText.ifEmpty { "暂不支持评论" }) }
+                                }
+                                listViewModel != null -> when (val status = listViewModel.status) {
+                                    ListStatus.Loading -> item(contentType = "state") {
+                                        StateBox { InfiniteProgressIndicator() }
                                     }
-                                }
-                                is ListStatus.Error -> item(contentType = "state") {
-                                    StateBox {
-                                        EmptyState(
-                                            title = "加载失败",
-                                            subtitle = status.message,
-                                            actionText = "重试",
-                                            onActionClick = listViewModel::refresh,
-                                        )
+                                    ListStatus.Empty -> item(contentType = "state") {
+                                        StateBox {
+                                            EmptyState(title = "暂无内容", actionText = "刷新", onActionClick = listViewModel::refresh)
+                                        }
                                     }
-                                }
-                                ListStatus.Content -> {
-                                    itemsIndexed(
-                                        listViewModel.items.filterNot(FeedActions::isHidden),
-                                        key = { index, item ->
-                                            item.entityId.takeIf { it.isNotEmpty() }?.let { "c:$it" } ?: "comment-$index"
-                                        },
-                                        contentType = { _, item -> item.entityTemplate.ifEmpty { item.entityType } },
-                                    ) { _, item -> EntityItem(item) }
-                                    item(contentType = "footer") { CommentFooter(listViewModel) }
+                                    is ListStatus.Error -> item(contentType = "state") {
+                                        StateBox {
+                                            EmptyState(
+                                                title = "加载失败",
+                                                subtitle = status.message,
+                                                actionText = "重试",
+                                                onActionClick = listViewModel::refresh,
+                                            )
+                                        }
+                                    }
+                                    ListStatus.Content -> {
+                                        itemsIndexed(
+                                            listViewModel.items.filterNot(FeedActions::isHidden),
+                                            key = { index, item ->
+                                                item.entityId.takeIf { it.isNotEmpty() }?.let { "c:$it" } ?: "comment-$index"
+                                            },
+                                            contentType = { _, item -> item.entityTemplate.ifEmpty { item.entityType } },
+                                        ) { _, item -> EntityItem(item) }
+                                        item(contentType = "footer") { CommentFooter(listViewModel) }
+                                    }
                                 }
                             }
                         }
