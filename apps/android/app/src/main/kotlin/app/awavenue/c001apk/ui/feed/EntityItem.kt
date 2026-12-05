@@ -122,7 +122,7 @@ fun EntityItem(
         item.entityType == "feed_reply" && item.likeUserInfo != null -> LikeCard(item, padded)
         item.entityType == "feed_reply" -> {
             val openLink = rememberLinkOpener()
-            var replySheetOrigin by remember { mutableStateOf<Entity?>(null) }
+            val navigator = LocalNavigator.current
             ReplyCard(
                 reply = item,
                 onOpenFeed = { openLink(item.url, "") },
@@ -130,16 +130,17 @@ fun EntityItem(
                 onBlock = onBlock,
                 onDelete = onDelete,
                 onLike = onLike,
-                onShowReplies = { origin -> replySheetOrigin = origin },
+                onShowReplies = { origin ->
+                    navigator.push(
+                        Route.Reply2Reply(
+                            id = origin.id,
+                            replyId = origin.string("fid"),
+                            originUid = origin.uid,
+                            origin = origin,
+                        ),
+                    )
+                },
             )
-            replySheetOrigin?.let { origin ->
-                app.awavenue.c001apk.ui.feed.detail.Reply2ReplySheet(
-                    id = origin.id,
-                    originUid = origin.uid,
-                    origin = origin,
-                    onDismiss = { replySheetOrigin = null },
-                )
-            }
         }
         item.entityType in UserRowTypes -> {
             val navigator = LocalNavigator.current

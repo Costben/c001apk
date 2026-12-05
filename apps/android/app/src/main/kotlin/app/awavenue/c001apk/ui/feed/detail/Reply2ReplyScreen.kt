@@ -1,35 +1,46 @@
 package app.awavenue.c001apk.ui.feed.detail
 
 import android.util.Log
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -40,37 +51,38 @@ import app.awavenue.c001apk.data.CoolapkRepository
 import app.awavenue.c001apk.data.Protocol
 import app.awavenue.c001apk.model.Entity
 import app.awavenue.c001apk.network.ApiFailure
+import app.awavenue.c001apk.network.ApiFailureKind
 import app.awavenue.c001apk.ui.LocalApp
+import app.awavenue.c001apk.ui.common.AppIcons
 import app.awavenue.c001apk.ui.common.TopBarIconButton
+import app.awavenue.c001apk.ui.common.appDialogButtonColors
 import app.awavenue.c001apk.ui.common.glassSource
 import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
-import app.awavenue.c001apk.ui.common.rememberHapticClick
-import app.awavenue.c001apk.ui.common.rememberSquircleShape
 import app.awavenue.c001apk.ui.common.toast
 import app.awavenue.c001apk.ui.feed.FooterStatus
 import app.awavenue.c001apk.ui.feed.ListStatus
 import app.awavenue.c001apk.ui.feed.ReplyCard
-import app.awavenue.c001apk.ui.feed.reply.ReplyComposerSheet
-import app.awavenue.c001apk.ui.feed.reply.ReplyTarget
+import app.awavenue.c001apk.ui.feed.reply.InlineReplyBar
+import app.awavenue.c001apk.ui.feed.reply.insertTokenInDraft
+import app.awavenue.c001apk.ui.feed.reply.InlineReplyTarget
+import app.awavenue.c001apk.ui.feed.reply.mergeUploadedPictures
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.Route
 import app.awavenue.c001apk.ui.nav.rememberPageListState
 import app.awavenue.c001apk.ui.nav.rememberPageScrollBehavior
 import io.github.suqi8.coui.kmp.basic.BindScrollToTop
 import io.github.suqi8.coui.kmp.basic.EmptyState
-import io.github.suqi8.coui.kmp.basic.HorizontalDivider
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.InfiniteProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
-import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextButton
+import io.github.suqi8.coui.kmp.basic.TextField
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronBackward
-import io.github.suqi8.coui.kmp.icon.extended.Close
-import io.github.suqi8.coui.kmp.layout.SheetActionButton
-import io.github.suqi8.coui.kmp.overlay.OverlayBottomSheet
+import io.github.suqi8.coui.kmp.overlay.OverlayAlertDialog
+import io.github.suqi8.coui.kmp.overlay.OverlayLoadingDialog
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.overScrollVertical
 import kotlinx.coroutines.CancellationException
@@ -80,123 +92,15 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
-/**
- * Modal bottom-sheet view of a reply thread so readers inspect high-floor nested replies without
- * leaving the current feed context.
- */
-@Composable
-fun Reply2ReplySheet(
-    id: String,
-    replyId: String = "",
-    originUid: String = "",
-    origin: Entity? = null,
-    onDismiss: () -> Unit,
-) {
-    val app = LocalApp.current
-    val context = LocalContext.current
-    val viewModel = viewModel(key = "reply2reply-sheet-$id") {
-        Reply2ReplyViewModel(id, origin, app.repository, app.blacklist)
-    }
-    val listState = rememberLazyListState()
-    var replyTarget by remember { mutableStateOf<ReplyTarget?>(null) }
+/** The most pictures one reply may carry, the same nine the upload endpoint takes. */
+private const val MaxReplyPictures = 9
 
-    LaunchedEffect(viewModel.notice) {
-        viewModel.notice?.let {
-            context.toast(it)
-            viewModel.notice = null
-        }
-    }
-    LaunchedEffect(listState) {
-        snapshotFlow {
-            val layout = listState.layoutInfo
-            val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
-            layout.totalItemsCount > 0 && last >= layout.totalItemsCount - 3
-        }.distinctUntilChanged().filter { it }.collect { viewModel.loadMore() }
-    }
-
-    OverlayBottomSheet(
-        show = true,
-        title = "共 ${origin?.replyNum?.takeIf { it.isNotEmpty() } ?: viewModel.replies.size} 回复",
-        showDragHandle = true,
-        insideMargin = DpSize(0.dp, 0.dp),
-        endAction = {
-            SheetActionButton(onClick = onDismiss) {
-                Icon(COUIIcons.Close, contentDescription = "关闭")
-            }
-        },
-        onDismissRequest = onDismiss,
-    ) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(0.84f)) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                Reply2ReplyContent(
-                    viewModel = viewModel,
-                    replyId = replyId,
-                    originUid = originUid,
-                    origin = origin,
-                    listState = listState,
-                    contentPadding = PaddingValues(bottom = 12.dp),
-                    onReply = { rid, username ->
-                        replyTarget = ReplyTarget(
-                            id = rid,
-                            type = "reply",
-                            title = username,
-                            feedType = "feed",
-                        )
-                    },
-                )
-            }
-            if (app.session.isLogin) {
-                val quickTargetId = origin?.id?.ifEmpty { id } ?: id
-                val quickTargetName = origin?.username.orEmpty().ifEmpty { "评论" }
-                HorizontalDivider()
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(rememberSquircleShape(20.dp))
-                            .background(COUITheme.colorScheme.secondaryContainer)
-                            .clickable(
-                                onClick = rememberHapticClick {
-                                    replyTarget = ReplyTarget(
-                                        id = quickTargetId,
-                                        type = "reply",
-                                        title = quickTargetName,
-                                        feedType = "feed",
-                                    )
-                                },
-                            )
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                    ) {
-                        Text(
-                            "回复 $quickTargetName…",
-                            style = COUITheme.textStyles.body2,
-                            color = COUITheme.colorScheme.onSurfaceVariantSummary,
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    replyTarget?.let { target ->
-        ReplyComposerSheet(
-            target = target,
-            onDismiss = { replyTarget = null },
-            onPosted = {
-                replyTarget = null
-                viewModel.load()
-            },
-        )
-    }
-}
+/** The field's ceiling; the server takes far longer bodies than the old 500-character form did. */
+private const val MaxReplyLength = 2000
 
 /**
- * The answers to one reply. [id] is the reply being listed and [replyId] the feed it belongs to.
+ * The answers to one reply, as a page of its own. [id] is the reply being listed and [replyId] the
+ * feed it belongs to.
  *
  * The Flutter page injects the origin reply as its first row and reads the title from that
  * entity's reply count. A caller that holds the [origin] entity does the same here; one that does
@@ -207,6 +111,7 @@ fun Reply2ReplyScreen(id: String, replyId: String, originUid: String = "", origi
     val app = LocalApp.current
     val navigator = LocalNavigator.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val viewModel = viewModel(key = "reply2reply-$id") {
         Reply2ReplyViewModel(id, origin, app.repository, app.blacklist)
     }
@@ -214,7 +119,23 @@ fun Reply2ReplyScreen(id: String, replyId: String, originUid: String = "", origi
     BindScrollToTop(listState)
     val scrollBehavior = rememberPageScrollBehavior("reply2reply")
     val backdrop = rememberGlassBackdrop()
-    var replyTarget by remember { mutableStateOf<ReplyTarget?>(null) }
+    val density = LocalDensity.current
+
+    var replyTarget by remember(id) { mutableStateOf<InlineReplyTarget?>(null) }
+    var draft by remember(id) { mutableStateOf(TextFieldValue("")) }
+    var pictures by remember(id) { mutableStateOf<List<SelectedImage>>(emptyList()) }
+    var emojiOpen by remember(id) { mutableStateOf(false) }
+    var sending by remember(id) { mutableStateOf(false) }
+    var progress by remember(id) { mutableStateOf<String?>(null) }
+    var focusTick by remember(id) { mutableIntStateOf(0) }
+    var bottomStackPx by remember(id) { mutableIntStateOf(0) }
+    var captchaImage by remember(id) { mutableStateOf<ByteArray?>(null) }
+    var captchaCode by remember(id) { mutableStateOf("") }
+
+    val composerFocus = remember { FocusRequester() }
+    val editorInteraction = remember { MutableInteractionSource() }
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
 
     LaunchedEffect(viewModel.notice) {
         viewModel.notice?.let {
@@ -228,6 +149,110 @@ fun Reply2ReplyScreen(id: String, replyId: String, originUid: String = "", origi
             val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
             layout.totalItemsCount > 0 && last >= layout.totalItemsCount - 3
         }.distinctUntilChanged().filter { it }.collect { viewModel.loadMore() }
+    }
+
+    val pickImages = rememberImagePicker(
+        onLoading = { progress = it },
+        onPicked = { picked ->
+            val room = (MaxReplyPictures - pictures.size).coerceAtLeast(0)
+            if (picked.size > room) context.toast("最多选择 $MaxReplyPictures 张图片")
+            pictures = pictures + picked.take(room)
+        },
+    )
+
+    fun toggleEmoji() {
+        if (emojiOpen) {
+            emojiOpen = false
+            runCatching { composerFocus.requestFocus() }
+            keyboard?.show()
+        } else {
+            focusManager.clearFocus()
+            keyboard?.hide()
+            emojiOpen = true
+        }
+    }
+
+    fun insertEmoji(code: String) {
+        val next = insertTokenInDraft(draft, code, MaxReplyLength)
+        if (next == null) {
+            context.toast("最多 $MaxReplyLength 字")
+        } else {
+            draft = next
+        }
+    }
+
+    /** Uploads the pictures, posts the reply, then reloads the thread so the new row is the server's. */
+    suspend fun send() {
+        if (sending) return
+        val text = draft.text.trim()
+        if (text.isEmpty()) return
+        sending = true
+        var stage = "发表回复"
+        try {
+            val targetId = replyTarget?.id ?: origin?.id?.ifEmpty { id } ?: id
+            var pic = ""
+            if (pictures.isNotEmpty()) {
+                stage = "上传图片"
+                progress = "正在上传图片"
+                val uploaded = OssUpload.upload(
+                    repository = app.repository,
+                    images = pictures,
+                    feedType = "feed",
+                    onProgress = { index, total -> progress = "正在上传图片 $index/$total" },
+                )
+                pic = mergeUploadedPictures(pictures, uploaded).joinToString(",")
+            }
+            progress = "正在发布"
+            val fields = mutableListOf(
+                "message" to text,
+                "replyAndForward" to "0",
+                "pic" to pic,
+            )
+            val result = app.repository.postReply(targetId, "reply", fields, emptyList())
+            progress = null
+            if (result.message.isNotEmpty()) {
+                context.toast(result.message)
+            } else {
+                context.toast("回复成功")
+                draft = TextFieldValue("")
+                pictures = emptyList()
+                replyTarget = null
+                emojiOpen = false
+                focusManager.clearFocus()
+                viewModel.load()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val failure = ApiFailure.from(e)
+            if (BuildConfig.DEBUG) Log.w("Reply2Reply", "send failed stage=$stage kind=${failure.kind}", e)
+            progress = null
+            if (failure.kind == ApiFailureKind.Captcha) {
+                val bytes = runCatching { app.repository.captchaImage() }.getOrNull()
+                if (bytes != null && bytes.isNotEmpty()) {
+                    captchaImage = bytes
+                } else {
+                    context.toast("无法获取验证码")
+                }
+            } else {
+                context.toast(failure.message)
+            }
+        } finally {
+            sending = false
+            progress = null
+        }
+    }
+
+    // The keyboard lifts the composer by itself; the list only has to stay clear of the stack's
+    // own height, which is measured rather than guessed so a grown field never hides the last row.
+    val imeBottom = with(density) { WindowInsets.ime.getBottom(density).toDp() }
+    val keyboardGapProgress = (imeBottom / 80.dp).coerceIn(0f, 1f)
+    val navBottom = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() } *
+        (1f - keyboardGapProgress)
+    val composerBottomPadding = 10.dp + navBottom
+    val listBottomPadding = with(density) {
+        val measured = bottomStackPx.toDp()
+        if (measured > 0.dp) measured + 8.dp else 96.dp + navBottom
     }
 
     Scaffold(
@@ -249,38 +274,112 @@ fun Reply2ReplyScreen(id: String, replyId: String, originUid: String = "", origi
         },
     ) { innerPadding ->
         CompositionLocalProvider(LocalBackdrop provides backdrop) {
-            Box(Modifier.fillMaxSize().glassSource(backdrop)) {
-                Reply2ReplyContent(
-                    viewModel = viewModel,
-                    replyId = replyId,
-                    originUid = originUid,
-                    origin = origin,
-                    listState = listState,
-                    contentPadding = PaddingValues(
-                        top = innerPadding.calculateTopPadding(),
-                        bottom = innerPadding.calculateBottomPadding() + 16.dp,
-                    ),
-                    nestedScrollConnection = scrollBehavior.nestedScrollConnection,
-                    onReply = { rid, username ->
-                        replyTarget = ReplyTarget(
-                            id = rid,
-                            type = "reply",
-                            title = username,
-                            feedType = "feed",
+            // The list records the backdrop; the bar samples it. They have to stay siblings: a bar
+            // that samples the layer it is being recorded into makes the render tree its own
+            // ancestor, and RenderThread overflows its stack walking it.
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().glassSource(backdrop)) {
+                    Reply2ReplyContent(
+                        viewModel = viewModel,
+                        replyId = replyId,
+                        originUid = originUid,
+                        origin = origin,
+                        listState = listState,
+                        contentPadding = PaddingValues(
+                            top = innerPadding.calculateTopPadding(),
+                            bottom = listBottomPadding,
+                        ),
+                        nestedScrollConnection = scrollBehavior.nestedScrollConnection,
+                        onReply = { rid, username ->
+                            replyTarget = InlineReplyTarget(id = rid, username = username)
+                            emojiOpen = false
+                            focusTick += 1
+                        },
+                    )
+                }
+
+                if (app.session.isLogin) {
+                    // No bed under the bar: its own surface fades to translucent at the top edge so
+                    // the list stays immersive behind the capsule and the capsule can blur it.
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(),
+                    ) {
+                        InlineReplyBar(
+                            draft = draft,
+                            onDraftChange = { next ->
+                                draft = if (next.text.length <= MaxReplyLength) {
+                                    next
+                                } else {
+                                    next.copy(text = next.text.take(MaxReplyLength))
+                                }
+                            },
+                            target = replyTarget,
+                            onClearTarget = { replyTarget = null },
+                            pictures = pictures,
+                            onRemovePicture = { index -> pictures = pictures.filterIndexed { i, _ -> i != index } },
+                            onPickImage = {
+                                if (pictures.size >= MaxReplyPictures) {
+                                    context.toast("最多 $MaxReplyPictures 张图片")
+                                } else {
+                                    emojiOpen = false
+                                    keyboard?.hide()
+                                    pickImages()
+                                }
+                            },
+                            emojiOpen = emojiOpen,
+                            onToggleEmoji = { toggleEmoji() },
+                            onPickEmoji = { insertEmoji(it) },
+                            sending = sending,
+                            onSend = { scope.launch { send() } },
+                            focusRequester = composerFocus,
+                            focusTick = focusTick,
+                            interactionSource = editorInteraction,
+                            panelBackground = COUITheme.colorScheme.surface,
+                            bottomPadding = composerBottomPadding,
+                            modifier = Modifier.onSizeChanged { bottomStackPx = it.height },
+                            backdrop = backdrop,
                         )
-                    },
-                )
+                    }
+                }
             }
         }
     }
 
-    replyTarget?.let { target ->
-        ReplyComposerSheet(
-            target = target,
-            onDismiss = { replyTarget = null },
-            onPosted = {
-                replyTarget = null
-                viewModel.load()
+    // The emoji drawer is the one thing back closes before it leaves the page.
+    BackHandler(enabled = emojiOpen) {
+        emojiOpen = false
+        runCatching { composerFocus.requestFocus() }
+    }
+
+    OverlayLoadingDialog(show = progress != null, text = progress)
+
+    captchaImage?.let { bytes ->
+        ReplyCaptchaDialog(
+            bytes = bytes,
+            code = captchaCode,
+            onCodeChange = { captchaCode = it.filter { ch -> ch.isLetterOrDigit() }.take(4) },
+            onCancel = { captchaImage = null },
+            onConfirm = {
+                val code = captchaCode
+                captchaImage = null
+                scope.launch {
+                    try {
+                        val result = app.repository.requestValidate(code)
+                        if (result == "验证通过") {
+                            send()
+                        } else {
+                            context.toast(result)
+                            val next = runCatching { app.repository.captchaImage() }.getOrNull()
+                            if (next != null && next.isNotEmpty()) captchaImage = next
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        context.toast(ApiFailure.from(e).message)
+                    }
+                }
             },
         )
     }
@@ -386,6 +485,51 @@ private fun Reply2ReplyFooter(status: FooterStatus, onRetry: () -> Unit) {
                 onClick = onRetry,
             )
             is FooterStatus.Error -> TextButton(text = "${status.message}，点击重试", onClick = onRetry)
+        }
+    }
+}
+
+/**
+ * The legacy picture captcha: a 4-character code beside the image the server just drew. Answering
+ * it validates the session and then posts the reply that was held back.
+ */
+@Composable
+private fun ReplyCaptchaDialog(
+    bytes: ByteArray,
+    code: String,
+    onCodeChange: (String) -> Unit,
+    onCancel: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    OverlayAlertDialog(
+        buttonColors = appDialogButtonColors(),
+        show = true,
+        title = "验证码",
+        summary = "输入图片里的四个字符，验证通过后继续发布。",
+        cancelText = "取消",
+        confirmText = "验证并继续",
+        onCancel = onCancel,
+        onConfirm = onConfirm,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            coil3.compose.AsyncImage(
+                model = bytes,
+                contentDescription = "验证码",
+                modifier = Modifier.weight(1f).height(64.dp),
+            )
+            Spacer(Modifier.width(12.dp))
+            TextField(
+                value = code,
+                onValueChange = onCodeChange,
+                modifier = Modifier.weight(1f),
+                label = "验证码",
+                maxCount = 4,
+                singleLine = true,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Ascii),
+            )
         }
     }
 }

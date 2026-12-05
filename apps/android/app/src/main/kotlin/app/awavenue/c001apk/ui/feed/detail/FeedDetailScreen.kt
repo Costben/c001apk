@@ -137,7 +137,6 @@ fun FeedDetailScreen(id: String, preview: Entity? = null, replyId: String = "") 
     val listState = rememberPageListState("feed-detail")
     BindScrollToTop(listState)
     val scope = rememberCoroutineScope()
-    var replySheetTarget by remember { mutableStateOf<Route.Reply2Reply?>(null) }
 
     var menuOpen by remember { mutableStateOf(false) }
     var collectionsOpen by remember { mutableStateOf(false) }
@@ -524,11 +523,13 @@ fun FeedDetailScreen(id: String, preview: Entity? = null, replyId: String = "") 
                                                             viewModel.onLike(replyId, liked, isFeed = false)
                                                         },
                                                         onShowReplies = {
-                                                            replySheetTarget = Route.Reply2Reply(
-                                                                id = it.id,
-                                                                replyId = viewModel.id,
-                                                                originUid = it.uid,
-                                                                origin = it,
+                                                            navigator.push(
+                                                                Route.Reply2Reply(
+                                                                    id = it.id,
+                                                                    replyId = viewModel.id,
+                                                                    originUid = it.uid,
+                                                                    origin = it,
+                                                                ),
                                                             )
                                                         },
                                                     )
@@ -599,16 +600,6 @@ fun FeedDetailScreen(id: String, preview: Entity? = null, replyId: String = "") 
             onDismiss = { editingFeed = null },
             onEdited = { updated -> viewModel.onFeedEdited(updated) },
             onPosted = { editingFeed = null },
-        )
-    }
-
-    replySheetTarget?.let { sheet ->
-        Reply2ReplySheet(
-            id = sheet.id,
-            replyId = sheet.replyId,
-            originUid = sheet.originUid,
-            origin = sheet.origin,
-            onDismiss = { replySheetTarget = null },
         )
     }
 
