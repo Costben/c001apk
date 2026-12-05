@@ -53,11 +53,13 @@ import app.awavenue.c001apk.ui.nav.rememberPageScrollBehavior
 import coil3.compose.AsyncImage
 import io.github.suqi8.coui.kmp.basic.BindScrollToTop
 import io.github.suqi8.coui.kmp.basic.Icon
-import io.github.suqi8.coui.kmp.basic.NotificationSwipeBox
 import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
-import io.github.suqi8.coui.kmp.basic.rememberNotificationSwipeState
+import io.github.suqi8.coui.kmp.basic.SwipeRevealAction
+import io.github.suqi8.coui.kmp.basic.SwipeRevealBox
+import io.github.suqi8.coui.kmp.basic.SwipeRevealDefaults
+import io.github.suqi8.coui.kmp.basic.rememberSwipeRevealState
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.core.ExperimentalCOUIApi
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -203,76 +205,70 @@ private fun DraftCard(
     onOpen: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val swipeState = rememberNotificationSwipeState()
+    val swipeState = rememberSwipeRevealState()
     val scope = rememberCoroutineScope()
     val hapticOpen = rememberHapticClick(onClick = onOpen)
+    val swipeActions = remember(onDelete) {
+        listOf(SwipeRevealAction(description = "删除草稿", onClick = onDelete))
+    }
 
-    // DraftCard lives inside the LazyColumn marked with glassSource(backdrop); clear LocalBackdrop
-    // so NotificationSwipeBox does not sample the layer currently recording it.
-    CompositionLocalProvider(LocalBackdrop provides null) {
-        NotificationSwipeBox(
-            onSettings = null,
-            onDismiss = onDelete,
-            settingsIcon = null,
-            dismissIcon = null,
-            modifier = modifier.fillMaxWidth(),
-            state = swipeState,
-            minHeight = 0.dp,
-            containerColor = COUITheme.colorScheme.surfaceContainer,
-            dismissDescription = "删除草稿",
-            dismissOnFullSwipe = true,
+    SwipeRevealBox(
+        actions = swipeActions,
+        modifier = modifier.fillMaxWidth(),
+        state = swipeState,
+        style = SwipeRevealDefaults.largeActionStyle(),
+        dismissOnFullSwipe = true,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    onClick = {
+                        if (swipeState.isRevealed) {
+                            scope.launch { swipeState.close() }
+                        } else {
+                            hapticOpen()
+                        }
+                    },
+                )
+                .padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .combinedClickable(
-                        onClick = {
-                            if (swipeState.isRevealed) {
-                                scope.launch { swipeState.close() }
-                            } else {
-                                hapticOpen()
-                            }
-                        },
-                    )
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        draft.label,
-                        modifier = Modifier.weight(1f),
-                        style = COUITheme.textStyles.footnote1,
-                        color = COUITheme.colorScheme.onSurfaceVariantSummary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        fromToday(draft.updatedAt / 1000),
-                        style = COUITheme.textStyles.footnote2,
-                        color = COUITheme.colorScheme.onSurfaceVariantSummary,
-                        maxLines = 1,
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    draft.preview,
-                    style = COUITheme.textStyles.body2,
-                    maxLines = 3,
+                    draft.label,
+                    modifier = Modifier.weight(1f),
+                    style = COUITheme.textStyles.footnote1,
+                    color = COUITheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (draft.images.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        draft.images.forEach { image ->
-                            AsyncImage(
-                                model = File(image.path),
-                                contentDescription = null,
-                                modifier = Modifier.size(52.dp).clip(rememberSquircleShape(8.dp)),
-                            )
-                        }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    fromToday(draft.updatedAt / 1000),
+                    style = COUITheme.textStyles.footnote2,
+                    color = COUITheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                draft.preview,
+                style = COUITheme.textStyles.body2,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (draft.images.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    draft.images.forEach { image ->
+                        AsyncImage(
+                            model = File(image.path),
+                            contentDescription = null,
+                            modifier = Modifier.size(52.dp).clip(rememberSquircleShape(8.dp)),
+                        )
                     }
                 }
             }
