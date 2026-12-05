@@ -12,6 +12,7 @@
 [![Build](https://github.com/Costben/c001apk/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/Costben/c001apk/actions/workflows/build.yml)
 ![Platforms](https://img.shields.io/badge/平台-Android-486B78?style=flat-square)
 ![Status](https://img.shields.io/badge/状态-持续维护中-6E8B74?style=flat-square)
+[![Telegram](https://img.shields.io/badge/Telegram-Group-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/coui_unofficial)
 
 [下载](https://github.com/Costben/c001apk/releases) · [反馈问题](https://github.com/Costben/c001apk/issues) · [参与开发](docs/DEVELOPMENT.md)
 
@@ -85,6 +86,10 @@ Fork 自 [c001apk-flutter](https://github.com/bggRGjQaUbCoE/c001apk-flutter) 的
 
 > [!NOTE]
 > 部分内容仍受登录、验证码和服务端接口限制，验证码放行与部分账号操作仍需继续完善。
+
+## 交流与反馈
+
+使用问题、功能建议与版本讨论都可以到 Telegram 讨论群：**https://t.me/coui_unofficial**
 
 ## 参与与致谢
 
