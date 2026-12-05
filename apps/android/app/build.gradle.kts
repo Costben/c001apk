@@ -32,7 +32,7 @@ android {
         minSdk = 23
         targetSdk = 37
         versionCode = 20204
-        versionName = "2.2.4-pre"
+        versionName = "2.2.4"
     }
 
     signingConfigs {
