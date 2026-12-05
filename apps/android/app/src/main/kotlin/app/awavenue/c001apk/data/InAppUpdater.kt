@@ -1,13 +1,14 @@
 package app.awavenue.c001apk.data
 
 import android.app.PendingIntent
-import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import androidx.core.content.FileProvider
 import app.awavenue.c001apk.C001apkApp
+import app.awavenue.c001apk.platform.ApkDownloadManager
 import app.awavenue.c001apk.platform.PackageInstallSessionReceiver
 import app.awavenue.c001apk.platform.ShizukuInstaller
 import app.awavenue.c001apk.ui.common.toast
@@ -146,6 +147,7 @@ object InAppUpdater {
             }
 
             onProgress(InAppUpdateState.ReadyToInstall(apkFile))
+            ApkDownloadManager.refreshFromDisk(context)
             apkFile
         } catch (e: CancellationException) {
             tmpFile.delete()
@@ -185,17 +187,18 @@ object InAppUpdater {
         val settings = (appContext as? C001apkApp)?.settings
         val preferredPackage = settings?.preferredInstallerPackage.orEmpty()
         if (settings?.shizukuInstall == true &&
-            ShizukuInstaller.isShizukuAvailable() &&
-            ShizukuInstaller.hasShizukuPermission()
+            ShizukuInstaller.isShizukuAvailable(appContext) &&
+            ShizukuInstaller.hasShizukuPermission(appContext)
         ) {
             installScope.launch {
-                appContext.toast("正在通过 Shizuku 静默安装…")
+                val serviceName = if (ShizukuInstaller.isSui()) "Sui" else "Shizuku"
+                appContext.toast("正在通过 $serviceName 静默安装…")
                 ShizukuInstaller.installApkSilently(appContext, apkFile)
                     .onSuccess {
-                        appContext.toast("Shizuku 静默安装完成")
+                        appContext.toast("$serviceName 静默安装完成")
                     }
                     .onFailure { err ->
-                        appContext.toast("Shizuku 安装失败（${err.message ?: "未知错误"}），正在尝试备用安装器")
+                        appContext.toast("$serviceName 安装失败（${err.message ?: "未知错误"}），正在尝试备用安装器")
                         launchExternalOrSessionInstaller(context, apkFile, preferredPackage)
                     }
             }
@@ -204,53 +207,89 @@ object InAppUpdater {
         launchExternalOrSessionInstaller(context, apkFile, preferredPackage)
     }
 
-    private fun launchExternalOrSessionInstaller(
-        context: Context,
-        apkFile: File,
-        preferredPackage: String,
-    ) {
+    private fun buildApkIntents(context: Context, apkFile: File, targetPackage: String? = null): List<Intent> {
         val uri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
             apkFile,
         )
-        fun viewIntent(targetPackage: String? = null) = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
+        val clip = ClipData.newUri(context.contentResolver, apkFile.name, uri)
+        fun Intent.applyCommon(pkg: String?) = apply {
+            clipData = clip
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (!targetPackage.isNullOrEmpty()) setPackage(targetPackage)
+            if (!pkg.isNullOrEmpty()) setPackage(pkg)
+        }
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, ShizukuInstaller.APK_MIME_TYPE)
+            applyCommon(targetPackage)
         }
         @Suppress("DEPRECATION")
-        fun installIntent(targetPackage: String? = null) = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+        val typedInstallIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+            setDataAndType(uri, ShizukuInstaller.APK_MIME_TYPE)
+            putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+            applyCommon(targetPackage)
+        }
+        @Suppress("DEPRECATION")
+        val untypedInstallIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
             data = uri
             putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (!targetPackage.isNullOrEmpty()) setPackage(targetPackage)
+            applyCommon(targetPackage)
+        }
+        return listOf(viewIntent, typedInstallIntent, untypedInstallIntent)
+    }
+
+    private fun launchExternalOrSessionInstaller(
+        context: Context,
+        apkFile: File,
+        preferredPackage: String,
+    ) {
+        val pm = context.packageManager
+        val attemptedPackages = HashSet<String>()
+
+        if (preferredPackage.isNotEmpty()) {
+            attemptedPackages += preferredPackage
+            for (intent in buildApkIntents(context, apkFile, preferredPackage)) {
+                if (tryStartActivity(context, intent)) return
+            }
         }
 
-        val candidates = buildList {
-            if (preferredPackage.isNotEmpty()) {
-                add(viewIntent(preferredPackage))
-                add(installIntent(preferredPackage))
-            }
-            add(viewIntent())
-            add(installIntent())
+        // System default / implicit match. Skip if it resolves straight back to a preferred package
+        // that just failed so we can keep walking through working fallbacks.
+        for (intent in buildApkIntents(context, apkFile, targetPackage = null)) {
+            val resolvedPkg = intent.resolveActivity(pm)?.packageName
+            if (resolvedPkg != null && resolvedPkg in attemptedPackages) continue
+            if (resolvedPkg == null && intent.action == Intent.ACTION_INSTALL_PACKAGE) continue
+            if (tryStartActivity(context, intent)) return
+            if (resolvedPkg != null) attemptedPackages += resolvedPkg
         }
-        val pm = context.packageManager
-        for (intent in candidates) {
-            if (intent.resolveActivity(pm) == null) continue
-            try {
-                context.startActivity(intent)
-                return
-            } catch (_: ActivityNotFoundException) {
-                // Try the next installer mechanism.
-            } catch (_: SecurityException) {
-                // Try the next installer mechanism if targeted installer denies access.
+
+        // Try remaining discovered package installers (e.g. InstallerX Revived when OEM installer
+        // is disabled or rejects FileProvider intents) before falling back to PackageInstaller.
+        for (option in ShizukuInstaller.queryAvailableInstallers(context)) {
+            if (option.packageName in attemptedPackages) continue
+            attemptedPackages += option.packageName
+            for (intent in buildApkIntents(context, apkFile, option.packageName)) {
+                if (intent.resolveActivity(pm) == null) continue
+                if (tryStartActivity(context, intent)) return
             }
         }
+
         installViaPackageInstallerSession(context.applicationContext, apkFile)
     }
+
+    internal fun launchChooserInstaller(context: Context, apkFile: File): Boolean {
+        val viewIntent = buildApkIntents(context, apkFile, targetPackage = null).firstOrNull() ?: return false
+        val chooser = Intent.createChooser(viewIntent, "选择安装器").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return tryStartActivity(context, chooser)
+    }
+
+    private fun tryStartActivity(context: Context, intent: Intent): Boolean =
+        runCatching {
+            context.startActivity(intent)
+        }.isSuccess
 
     private fun installViaPackageInstallerSession(appContext: Context, apkFile: File) {
         installScope.launch {
@@ -270,7 +309,9 @@ object InAppUpdater {
                         }
                         val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
-                        val callbackIntent = Intent(appContext, PackageInstallSessionReceiver::class.java)
+                        val callbackIntent = Intent(appContext, PackageInstallSessionReceiver::class.java).apply {
+                            putExtra(PackageInstallSessionReceiver.EXTRA_APK_PATH, apkFile.absolutePath)
+                        }
                         val sender = PendingIntent.getBroadcast(appContext, sessionId, callbackIntent, flags).intentSender
                         session.commit(sender)
                         committed = true
@@ -280,7 +321,9 @@ object InAppUpdater {
                     }
                 }
             }.onFailure {
-                appContext.toast("无法调起系统安装器：${it.message ?: "请检查安装权限"}")
+                if (!launchChooserInstaller(appContext, apkFile)) {
+                    appContext.toast("无法调起系统安装器：${it.message ?: "请检查安装权限"}")
+                }
             }
         }
     }

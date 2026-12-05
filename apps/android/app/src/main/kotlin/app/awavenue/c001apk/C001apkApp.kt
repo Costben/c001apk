@@ -9,7 +9,9 @@ import app.awavenue.c001apk.data.ContentFilterStore
 import app.awavenue.c001apk.data.ContentGate
 import app.awavenue.c001apk.data.CoolapkRepository
 import app.awavenue.c001apk.data.DraftStore
+import app.awavenue.c001apk.data.GitHubUpdateSourceStore
 import app.awavenue.c001apk.data.HistoryStore
+import app.awavenue.c001apk.data.IgnoredAppUpdateStore
 import app.awavenue.c001apk.data.LocalFollowStore
 import app.awavenue.c001apk.data.ProductComparisonStore
 import app.awavenue.c001apk.data.SearchHistoryStore
@@ -18,6 +20,7 @@ import app.awavenue.c001apk.data.UnreadStore
 import app.awavenue.c001apk.data.UpdateService
 import app.awavenue.c001apk.network.ApiClient
 import app.awavenue.c001apk.network.TwilightRulesClient
+import app.awavenue.c001apk.platform.ApkDownloadManager
 import app.awavenue.c001apk.platform.MessageCheckWorker
 import app.awavenue.c001apk.platform.ShaderCacheGuard
 import coil3.ImageLoader
@@ -40,6 +43,10 @@ class C001apkApp : Application(), SingletonImageLoader.Factory {
     lateinit var localFollow: LocalFollowStore
         private set
     lateinit var updates: UpdateService
+        private set
+    lateinit var githubSources: GitHubUpdateSourceStore
+        private set
+    lateinit var ignoredUpdates: IgnoredAppUpdateStore
         private set
     lateinit var blacklist: BlacklistStore
         private set
@@ -84,6 +91,9 @@ class C001apkApp : Application(), SingletonImageLoader.Factory {
         twilightRules = TwilightRulesClient()
         unread = UnreadStore(this, repository, session)
         updates = UpdateService(settings, BuildConfig.VERSION_NAME, httpClient)
+        githubSources = GitHubUpdateSourceStore(this, httpClient)
+        ignoredUpdates = IgnoredAppUpdateStore(this)
+        ApkDownloadManager.init(this)
         MessageCheckWorker.schedule(this)
     }
 

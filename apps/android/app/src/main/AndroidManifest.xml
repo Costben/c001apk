@@ -19,6 +19,38 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Explicit queries keep third-party installers and Shizuku/Sui visible even on OEM ROMs
+         that gate QUERY_ALL_PACKAGES behind a runtime app-list permission (e.g. HyperOS). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.INSTALL_PACKAGE" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.INSTALL_PACKAGE" />
+            <data android:scheme="content" />
+        </intent>
+        <intent>
+            <action android:name="android.content.pm.action.CONFIRM_INSTALL" />
+        </intent>
+        <package android:name="com.rosan.installer.x.revived" />
+        <package android:name="com.rosan.installer.x" />
+        <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="com.android.packageinstaller" />
+        <package android:name="com.google.android.packageinstaller" />
+        <package android:name="com.miui.packageinstaller" />
+        <package android:name="com.oplus.appdetail" />
+        <package android:name="com.coloros.appdetail" />
+        <package android:name="com.samsung.android.packageinstaller" />
+        <package android:name="com.aefyr.sai" />
+        <package android:name="io.github.muntashirakon.AppManager" />
+        <package android:name="io.github.muntashirakon.AppManager.debug" />
+    </queries>
+
     <application
         android:name=".C001apkApp"
         android:allowBackup="false"
@@ -78,6 +110,15 @@
         <receiver
             android:name=".platform.PackageInstallSessionReceiver"
             android:exported="false" />
+
+        <!-- Required by rikka.shizuku:provider to receive Shizuku binders and initialize Sui. -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 
 </manifest>

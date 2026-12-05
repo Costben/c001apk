@@ -80,6 +80,7 @@ import app.awavenue.c001apk.ui.LocalApp
 import app.awavenue.c001apk.ui.account.AccountsScreen
 import app.awavenue.c001apk.ui.app.ApkScreen
 import app.awavenue.c001apk.ui.app.AppUpdateScreen
+import app.awavenue.c001apk.ui.app.DownloadManagerScreen
 import app.awavenue.c001apk.ui.blacklist.BlacklistScreen
 import app.awavenue.c001apk.ui.carousel.CarouselScreen
 import app.awavenue.c001apk.ui.chat.ChatScreen
@@ -1460,6 +1461,7 @@ private fun RouteHost(route: Route) {
         Route.Main -> Unit
         Route.Login -> LoginScreen(onDone = { navigator.pop() })
         Route.AppUpdate -> AppUpdateScreen()
+        Route.DownloadManager -> DownloadManagerScreen()
         Route.Params -> ParamsScreen()
         Route.About -> AboutScreen()
         Route.Settings -> SettingsScreen()

@@ -48,9 +48,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.awavenue.c001apk.data.HistoryCardMode
 import app.awavenue.c001apk.data.HistoryType
+import app.awavenue.c001apk.data.InAppUpdater
 import app.awavenue.c001apk.data.asEntity
 import app.awavenue.c001apk.model.Entity
 import app.awavenue.c001apk.network.ApiFailure
+import app.awavenue.c001apk.platform.ApkDownloadEntry
+import app.awavenue.c001apk.platform.ApkDownloadManager
+import app.awavenue.c001apk.platform.ApkDownloadState
 import app.awavenue.c001apk.ui.LocalApp
 import app.awavenue.c001apk.ui.common.AppIcons
 import app.awavenue.c001apk.ui.common.AppPullToRefresh
@@ -91,6 +95,7 @@ import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.icon.extended.ContactsCircle
 import io.github.suqi8.coui.kmp.icon.extended.Favorites
+import io.github.suqi8.coui.kmp.icon.extended.FileDownloads
 import io.github.suqi8.coui.kmp.icon.extended.Folder
 import io.github.suqi8.coui.kmp.icon.extended.Reply
 import io.github.suqi8.coui.kmp.icon.extended.Settings
@@ -329,6 +334,7 @@ private fun MessageList(
     val settings = app.settings
     val localFollows = app.localFollow.users
     val drafts = app.drafts.drafts
+    val downloads = ApkDownloadManager.allEntries()
     val historyRows = if (settings.historyCardMode == HistoryCardMode.Full) history else history.take(5)
 
     AppPullToRefresh(
@@ -401,6 +407,23 @@ private fun MessageList(
                                         onClick = { navigator.push(Route.Drafts) },
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+                item(key = "downloads", contentType = "downloads") {
+                    PreviewCard(
+                        title = "下载管理",
+                        onClick = { navigator.push(Route.DownloadManager) },
+                    ) {
+                        if (downloads.isEmpty()) {
+                            PreviewEmpty("暂无下载任务")
+                        } else {
+                            downloads.take(3).forEach { entry ->
+                                DownloadPreviewRow(
+                                    entry = entry,
+                                    onClick = { navigator.push(Route.DownloadManager) },
+                                )
                             }
                         }
                     }
@@ -621,6 +644,80 @@ private fun FollowPreviewRow(item: Entity) {
 /** A stored message is HTML; the one-line preview only has room for its text. */
 private fun plainText(html: String): String =
     AnnotatedString.fromHtml(html).text.replace(Regex("\\s+"), " ").trim()
+
+@Composable
+private fun DownloadPreviewRow(entry: ApkDownloadEntry, onClick: () -> Unit) {
+    val state = entry.state
+    val statusText = when (state) {
+        is ApkDownloadState.Resolving -> "正在解析…"
+        is ApkDownloadState.Downloading -> buildString {
+            if (state.progress >= 0f) append("${(state.progress * 100).toInt()}%") else append("连接中")
+            if (state.totalBytes > 0L) {
+                append(" · ")
+                append(InAppUpdater.formatBytes(state.downloadedBytes))
+                append(" / ")
+                append(InAppUpdater.formatBytes(state.totalBytes))
+            } else if (state.downloadedBytes > 0L) {
+                append(" · ")
+                append(InAppUpdater.formatBytes(state.downloadedBytes))
+            }
+            if (state.speedBytesPerSec > 0L) {
+                append(" · ")
+                append(InAppUpdater.formatBytes(state.speedBytesPerSec))
+                append("/s")
+            }
+        }
+        is ApkDownloadState.ReadyToInstall -> buildString {
+            append("已下载")
+            if (entry.fileSizeBytes > 0L) {
+                append(" · ")
+                append(InAppUpdater.formatBytes(entry.fileSizeBytes))
+            }
+        }
+        is ApkDownloadState.Failed -> "下载失败：${state.message}"
+        ApkDownloadState.Idle -> ""
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = rememberHapticClick(onClick = onClick))
+            .padding(vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (entry.logo.isNotEmpty()) {
+            NetworkImage(
+                entry.logo,
+                Modifier.size(36.dp).clip(rememberSquircleShape(9.dp)),
+                contentDescription = entry.appName,
+                crossfade = false,
+            )
+        } else {
+            Icon(
+                COUIIcons.FileDownloads,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = COUITheme.colorScheme.onSurfaceVariantSummary,
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(entry.appName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (statusText.isNotEmpty()) {
+                Text(
+                    statusText,
+                    style = COUITheme.textStyles.footnote1,
+                    color = if (state is ApkDownloadState.Failed) {
+                        COUITheme.colorScheme.error
+                    } else {
+                        COUITheme.colorScheme.onSurfaceVariantSummary
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
 
 @Composable
 private fun PreviewEmpty(text: String) {

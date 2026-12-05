@@ -35,7 +35,6 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -51,6 +50,11 @@ import app.awavenue.c001apk.data.UpdateResult
 import app.awavenue.c001apk.ui.LocalApp
 import app.awavenue.c001apk.ui.common.openBrowser
 import app.awavenue.c001apk.ui.nav.LocalNavigator
+import app.awavenue.c001apk.ui.text.isHttpUrlAt
+import app.awavenue.c001apk.ui.text.releaseLinkLabel
+import app.awavenue.c001apk.ui.text.releaseLinkStyles
+import app.awavenue.c001apk.ui.text.scanUrlEnd
+import app.awavenue.c001apk.ui.text.shortGitHubLinkLabel
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Checkbox
 import io.github.suqi8.coui.kmp.basic.CheckboxDefaults
@@ -599,17 +603,19 @@ private fun inline(text: String, linkColor: Color, codeBackground: Color): Annot
                     if (end < 0) { append(c); i++ } else {
                         val label = text.substring(i + 1, close)
                         val url = text.substring(close + 2, end).trim()
-                        withLink(
-                            LinkAnnotation.Url(
-                                url,
-                                TextLinkStyles(
-                                    style = SpanStyle(color = linkColor),
-                                    pressedStyle = SpanStyle(color = linkColor.copy(alpha = linkColor.alpha * 0.3f)),
-                                ),
-                            ),
-                        ) { append(inline(label, linkColor, codeBackground)) }
+                        withLink(LinkAnnotation.Url(url, releaseLinkStyles(linkColor))) {
+                            append(inline(releaseLinkLabel(label, url), linkColor, codeBackground))
+                        }
                         i = end + 1
                     }
+                }
+                isHttpUrlAt(text, i) && (i == 0 || !text[i - 1].isLetterOrDigit()) -> {
+                    val end = scanUrlEnd(text, i)
+                    val url = text.substring(i, end)
+                    withLink(LinkAnnotation.Url(url, releaseLinkStyles(linkColor))) {
+                        append(shortGitHubLinkLabel(url) ?: url)
+                    }
+                    i = end
                 }
                 else -> {
                     append(c)

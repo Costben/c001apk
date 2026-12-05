@@ -40,13 +40,15 @@ internal fun ApkDownloadPill(
         }
 
         is ApkDownloadState.Downloading -> {
-            loadState = LoadProgressState.Loading
             if (state.progress >= 0f) {
+                loadState = LoadProgressState.Loading
                 progress = (state.progress * 100f).roundToInt().coerceIn(0, 100)
                 label = "$progress%"
             } else {
-                progress = 20
-                label = "下载中"
+                // Keep fill at 0% until Content-Length arrives so the spring never advances and retreats.
+                loadState = LoadProgressState.Wait
+                progress = 0
+                label = "连接中"
             }
         }
 

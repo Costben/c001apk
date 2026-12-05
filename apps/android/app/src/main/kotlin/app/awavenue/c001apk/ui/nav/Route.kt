@@ -49,6 +49,7 @@ sealed interface Route {
     data object Main : Route
     data object Login : Route
     data object AppUpdate : Route
+    data object DownloadManager : Route
     data object Params : Route
     data object About : Route
     data object Settings : Route

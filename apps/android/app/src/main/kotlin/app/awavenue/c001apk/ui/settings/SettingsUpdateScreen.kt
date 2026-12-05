@@ -14,13 +14,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.awavenue.c001apk.data.InAppUpdater
 import app.awavenue.c001apk.data.UpdateResult
+import app.awavenue.c001apk.platform.ApkDownloadManager
 import app.awavenue.c001apk.platform.InstallerAppOption
 import app.awavenue.c001apk.platform.ShizukuInstaller
 import app.awavenue.c001apk.ui.LocalApp
 import app.awavenue.c001apk.ui.common.appDialogButtonColors
 import app.awavenue.c001apk.ui.common.rememberHapticClick
 import app.awavenue.c001apk.ui.common.toast
+import app.awavenue.c001apk.ui.nav.LocalNavigator
+import app.awavenue.c001apk.ui.nav.Route
 import io.github.suqi8.coui.kmp.basic.CardListPosition
 import io.github.suqi8.coui.kmp.basic.SmallTitle
 import io.github.suqi8.coui.kmp.core.ExperimentalCOUIApi
@@ -38,6 +42,7 @@ import kotlinx.coroutines.withContext
 fun SettingsUpdateScreen() {
     val app = LocalApp.current
     val settings = app.settings
+    val navigator = LocalNavigator.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -45,15 +50,17 @@ fun SettingsUpdateScreen() {
     var askClearCache by remember { mutableStateOf(false) }
     var checkingUpdate by remember { mutableStateOf(false) }
     var update by remember { mutableStateOf<UpdateResult.Available?>(null) }
-    var shizukuAvailable by remember { mutableStateOf(ShizukuInstaller.isShizukuAvailable()) }
-    var shizukuGranted by remember { mutableStateOf(ShizukuInstaller.hasShizukuPermission()) }
+    var shizukuAvailable by remember { mutableStateOf(ShizukuInstaller.isShizukuAvailable(context)) }
+    var shizukuGranted by remember { mutableStateOf(ShizukuInstaller.hasShizukuPermission(context)) }
+    var isSui by remember { mutableStateOf(ShizukuInstaller.isSui()) }
     var availableInstallers by remember { mutableStateOf(ShizukuInstaller.queryAvailableInstallers(context)) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                shizukuAvailable = ShizukuInstaller.isShizukuAvailable()
-                shizukuGranted = ShizukuInstaller.hasShizukuPermission()
+                shizukuAvailable = ShizukuInstaller.isShizukuAvailable(context)
+                shizukuGranted = ShizukuInstaller.hasShizukuPermission(context)
+                isSui = ShizukuInstaller.isSui()
                 availableInstallers = ShizukuInstaller.queryAvailableInstallers(context)
             }
         }
@@ -63,6 +70,7 @@ fun SettingsUpdateScreen() {
 
     // Upstream reads the cache size when the page opens, so the row shows it before any tap.
     LaunchedEffect(Unit) {
+        ApkDownloadManager.refreshFromDisk(context)
         cacheSize = runCatching { cacheBytes(context) }.getOrNull()
     }
 
@@ -159,14 +167,15 @@ fun SettingsUpdateScreen() {
                     },
                     cardListPosition = CardListPosition.Head,
                 )
+                val serviceName = if (isSui) "Sui" else "Shizuku"
                 SwitchPreference(
-                    title = "通过 Shizuku 静默安装",
+                    title = "通过 Shizuku / Sui 静默安装",
                     summary = when {
-                        Build.VERSION.SDK_INT < Build.VERSION_CODES.N -> "Shizuku 静默安装需要 Android 7.0 及以上系统"
-                        !shizukuAvailable -> "未检测到 Shizuku 服务运行；开启前需先启动 Shizuku"
-                        !shizukuGranted -> "Shizuku 已运行，开启时将申请授权"
-                        settings.shizukuInstall -> "已授权，安装应用更新与下载的 APK 时优先静默安装"
-                        else -> "Shizuku 已授权，开启后可免确认安装 APK"
+                        Build.VERSION.SDK_INT < Build.VERSION_CODES.N -> "Shizuku / Sui 静默安装需要 Android 7.0 及以上系统"
+                        !shizukuAvailable -> "未检测到 Shizuku / Sui 服务运行；开启前需先启动 Shizuku 或在 Sui 中授权"
+                        !shizukuGranted -> "$serviceName 已运行，开启时将申请授权"
+                        settings.shizukuInstall -> "$serviceName 已授权，安装应用更新与下载的 APK 时优先静默安装"
+                        else -> "$serviceName 已授权，开启后可免确认安装 APK"
                     },
                     checked = settings.shizukuInstall,
                     enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N,
@@ -175,23 +184,26 @@ fun SettingsUpdateScreen() {
                             settings.updateShizukuInstall(false)
                             return@SwitchPreference
                         }
-                        shizukuAvailable = ShizukuInstaller.isShizukuAvailable()
+                        shizukuAvailable = ShizukuInstaller.isShizukuAvailable(context)
+                        isSui = ShizukuInstaller.isSui()
                         if (!shizukuAvailable) {
-                            context.toast("请先安装并启动 Shizuku 服务")
+                            context.toast("请先启动 Shizuku 或在 Sui 中为本应用授权")
                             return@SwitchPreference
                         }
-                        if (ShizukuInstaller.hasShizukuPermission()) {
+                        if (ShizukuInstaller.hasShizukuPermission(context)) {
                             shizukuGranted = true
                             settings.updateShizukuInstall(true)
                         } else {
-                            ShizukuInstaller.requestShizukuPermission { granted ->
+                            ShizukuInstaller.requestShizukuPermission(context) { granted ->
                                 shizukuGranted = granted
+                                isSui = ShizukuInstaller.isSui()
+                                val grantedName = if (isSui) "Sui" else "Shizuku"
                                 if (granted) {
                                     settings.updateShizukuInstall(true)
-                                    context.toast("已授予 Shizuku 权限")
+                                    context.toast("已授予 $grantedName 权限")
                                 } else {
                                     settings.updateShizukuInstall(false)
-                                    context.toast("未授予 Shizuku 权限")
+                                    context.toast("未授予 $grantedName 权限")
                                 }
                             }
                         }
@@ -223,10 +235,27 @@ fun SettingsUpdateScreen() {
         item {
             SmallTitle("存储")
             SettingsGroupCard {
+                val downloadEntries = ApkDownloadManager.allEntries()
+                val activeCount = ApkDownloadManager.activeCount()
+                val cachedBytes = ApkDownloadManager.totalCachedBytes()
+                val downloadSummary = when {
+                    activeCount > 0 -> "正在下载 $activeCount 个任务，共 ${downloadEntries.size} 项"
+                    downloadEntries.isNotEmpty() -> {
+                        val sizePart = if (cachedBytes > 0L) " · ${InAppUpdater.formatBytes(cachedBytes)}" else ""
+                        "${downloadEntries.size} 个安装包$sizePart"
+                    }
+                    else -> "管理已下载的 APK 安装包与下载进度"
+                }
+                ArrowPreference(
+                    title = "下载管理",
+                    summary = downloadSummary,
+                    cardListPosition = CardListPosition.Head,
+                    onClick = rememberHapticClick { navigator.push(Route.DownloadManager) },
+                )
                 ArrowPreference(
                     title = "清理缓存",
                     summary = cacheSize?.let(::formatSize),
-                    cardListPosition = CardListPosition.Full,
+                    cardListPosition = CardListPosition.Tail,
                     onClick = rememberHapticClick {
                         scope.launch {
                             cacheSize = runCatching { cacheBytes(context) }.getOrNull()
