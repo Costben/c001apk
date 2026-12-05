@@ -1009,20 +1009,16 @@ private fun ZoomablePage(
     val haptic = LocalHapticFeedback.current
     val couiHaptic = rememberCouiHaptic()
     val graphicsContext = LocalGraphicsContext.current
-    val pageLayer = remember(url, isCurrent) {
-        if (isCurrent) graphicsContext.createGraphicsLayer() else null
-    }
+    val pageLayer = remember(url) { graphicsContext.createGraphicsLayer() }
     SideEffect {
-        if (pageLayer != null) frame.pageLayers[url] = pageLayer
+        frame.pageLayers[url] = pageLayer
         frame.onReleaseLayer = { graphicsContext.releaseGraphicsLayer(it) }
     }
     DisposableEffect(url, pageLayer) {
         onDispose {
-            if (pageLayer != null) {
-                if (frame.pageLayers[url] === pageLayer) frame.pageLayers.remove(url)
-                if (!frame.handedOffLayers.remove(pageLayer)) {
-                    graphicsContext.releaseGraphicsLayer(pageLayer)
-                }
+            if (frame.pageLayers[url] === pageLayer) frame.pageLayers.remove(url)
+            if (!frame.handedOffLayers.remove(pageLayer)) {
+                graphicsContext.releaseGraphicsLayer(pageLayer)
             }
         }
     }
@@ -1412,18 +1408,12 @@ private fun ZoomablePage(
                     .fillMaxSize()
                     .onSizeChanged { box = it }
                     .clipToBounds()
-                    .then(
-                        if (pageLayer != null) {
-                            Modifier.drawWithContent {
-                                // 裁剪到屏幕视口尺寸，确保长图或放大后只截取当前屏幕可见部分用于退场动画。
-                                pageLayer.clip = true
-                                pageLayer.record { this@drawWithContent.drawContent() }
-                                drawLayer(pageLayer)
-                            }
-                        } else {
-                            Modifier
-                        },
-                    )
+                    .drawWithContent {
+                        // 裁剪到屏幕视口尺寸，确保长图或放大后只截取当前屏幕可见部分用于退场动画。
+                        pageLayer.clip = true
+                        pageLayer.record { this@drawWithContent.drawContent() }
+                        drawLayer(pageLayer)
+                    }
                     .graphicsLayer {
                         // 从放大态进出场时，缩放与平移跟着进度回落到静止态：
                         // 退场才能整幅「缩回缩略图」，而不是放大画面原地淡出。
