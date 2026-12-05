@@ -843,10 +843,13 @@ fun AppNavHost(
                     }
                     val cardEnterProgressReader: () -> Float = remember(entry, progress, transition, grows, isCardExpand) {
                         {
+                            // Same as the slide reader above: the push lands on a PreEnter frame
+                            // before the transition starts running. Requiring isRunning reported 1f
+                            // there, the host took the card as already covering the screen and
+                            // dropped the whole list for one frame, leaving the card alone on grey.
                             if (isCardExpand && grows && !entry.enterFastForward && !entry.popped &&
                                 transition.currentState == EnterExitState.PreEnter &&
-                                transition.targetState == EnterExitState.Visible &&
-                                transition.isRunning
+                                transition.targetState == EnterExitState.Visible
                             ) {
                                 progress.value
                             } else {

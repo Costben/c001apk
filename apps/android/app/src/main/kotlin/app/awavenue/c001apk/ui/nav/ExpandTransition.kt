@@ -3,6 +3,9 @@ package app.awavenue.c001apk.ui.nav
 import android.os.Build
 import android.view.RoundedCorner
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,28 +19,29 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
@@ -52,7 +56,9 @@ import io.github.suqi8.coui.kmp.squircle.SquircleShape
 import io.github.suqi8.coui.kmp.squircle.isSquircleEnabled
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.calculateCardExpandCornerBlend
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -105,6 +111,9 @@ class ExpandOrigin internal constructor(internal val layer: GraphicsLayer) {
     internal var picture by mutableStateOf<ImageBitmap?>(null)
 
     internal var registeredSlot: OriginSlot? = null
+
+    /** Armed on pointer down so the live layer is already recorded before the click pushes a route. */
+    internal var armed by mutableStateOf(false)
 
     /** Whether the element's live layer is attached and small enough to draw as an overlay. */
     internal fun hasDrawableLayer(): Boolean {
@@ -303,8 +312,13 @@ fun Modifier.expandOrigin(origin: ExpandOrigin): Modifier {
     val visibility = LocalExpandOriginVisibility.current
     val currentEntry = LocalCurrentBackStackEntry.current
     val preview = LocalRouteTransition.current?.preview == true
+    val scope = rememberCoroutineScope()
+    val disarmJob = remember(origin) { mutableStateOf<Job?>(null) }
     DisposableEffect(visibility, origin, preview) {
         onDispose {
+            disarmJob.value?.cancel()
+            disarmJob.value = null
+            origin.armed = false
             origin.coordinates = null
             if (!preview) visibility?.unregister(origin)
         }
@@ -318,10 +332,26 @@ fun Modifier.expandOrigin(origin: ExpandOrigin): Modifier {
         origin.coordinates = it
         if (!preview) visibility?.register(origin)
     }
+        .pointerInput(origin, preview) {
+            if (preview) return@pointerInput
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                disarmJob.value?.cancel()
+                origin.armed = true
+                try {
+                    waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                } finally {
+                    disarmJob.value = scope.launch {
+                        delay(300)
+                        origin.armed = false
+                    }
+                }
+            }
+        }
         .drawWithContent {
-            // 仅在卡片正处于或即将处于展开/缩回过渡时才录制 origin.layer，避免静止列表页为每张可见卡片常驻离屏缓存。
+            // 仅在卡片按下或正处于展开/缩回过渡时才录制 origin.layer，避免静止列表页为每张可见卡片常驻离屏缓存。
             val hasSize = size.width > 0f && size.height > 0f
-            val referenced = visibility?.isReferenced(origin, currentEntry) == true
+            val referenced = origin.armed || visibility?.isReferenced(origin, currentEntry) == true
             if (referenced && hasSize) {
                 origin.layer.record { this@drawWithContent.drawContent() }
             }
@@ -350,10 +380,12 @@ internal fun rememberScreenCornerRadius(): Dp {
 internal val ExpandEasing = CubicBezierEasing(0.3f, 0f, 0.1f, 1f)
 internal const val ExpandDurationMillis = 420
 
-// The card and the page lay out the same post differently, so they never show at once: the card
-// is gone by CardFadeEnd and the page only starts at it, over the frame's own fill.
-private const val CardFadeEnd = 0.25f
-private const val PageFadeLength = 0.3f
+// The page fades in under the card first, and the card (drawn on top, opaque) only starts fading
+// once the page is already partly there and is gone after the page is fully in. Taking turns at a
+// single point left both at zero alpha there, and the frame's bare fill flashed as a grey card.
+private const val PageFadeLength = 0.25f
+private const val CardFadeStart = 0.1f
+private const val CardFadeEnd = 0.35f
 
 // On the way out the card comes back over the page as the frame closes in on it, between these two
 // points of the frame's travel. Unlike the way in, the two cross-fade instead of taking turns: a
@@ -423,11 +455,54 @@ internal fun ExpandFrame(
                 // settle before asking for it on old RenderThread implementations.
                 delay(SnapshotSettleMillis)
             } else {
-                withFrameNanos { }
+                kotlinx.coroutines.yield()
                 captureOriginPicture(origin)
                 delay(SnapshotSettleMillis)
             }
             captureOriginPicture(origin)
+        }
+    }
+
+    fun computeCardAlpha(
+        source: ExpandOrigin,
+        drawOrigin: ExpandOrigin,
+        bounds: Rect,
+        hostWidth: Float,
+        p: Float,
+        f: Float,
+        isExiting: Boolean,
+    ): Float {
+        val exitCard = if (isExiting) exitCardAlpha(source, drawOrigin, bounds, hostWidth) else null
+        val handover = if (isExiting && exitCard == null) {
+            (p / ExitHandoverProgress).coerceIn(0f, 1f)
+        } else {
+            1f
+        }
+        return when {
+            exitCard != null -> exitCard
+            isExiting -> 1f - handover
+            else -> 1f - ((f - CardFadeStart) / (CardFadeEnd - CardFadeStart)).coerceIn(0f, 1f)
+        }
+    }
+
+    fun computeContentAlpha(
+        source: ExpandOrigin,
+        drawOrigin: ExpandOrigin,
+        bounds: Rect?,
+        hostWidth: Float,
+        p: Float,
+        f: Float,
+        isExiting: Boolean,
+    ): Float {
+        val exitCard = if (isExiting && bounds != null) {
+            exitCardAlpha(source, drawOrigin, bounds, hostWidth)
+        } else {
+            null
+        }
+        return when {
+            exitCard != null -> 1f - exitCard
+            isExiting -> (p / ExitHandoverProgress).coerceIn(0f, 1f)
+            else -> (f / PageFadeLength).coerceIn(0f, 1f)
         }
     }
 
@@ -506,56 +581,28 @@ internal fun ExpandFrame(
                 }
                 val p = progress().coerceIn(0f, 1f)
                 val f = fade().coerceIn(0f, 1f)
-                val exitCard = if (exiting()) exitCardAlpha(source, drawOrigin, bounds, size.width) else null
+                val isExiting = exiting()
+                val exitCard = if (isExiting) exitCardAlpha(source, drawOrigin, bounds, size.width) else null
+                val hasCardVisual = (drawOrigin.hasDrawableLayer() || source.picture != null) &&
+                    canDrawCardOverlay(bounds.width, bounds.height, size.width)
+                val contentAlpha = computeContentAlpha(source, drawOrigin, bounds, size.width, p, f, isExiting)
                 // Only a page leaving with no drawing of the card left hands over without one: the
                 // fill goes once the frame has arrived, and the real card underneath shows through.
-                val handover = if (exiting() && exitCard == null) {
-                    (p / ExitHandoverProgress).coerceIn(0f, 1f)
-                } else {
-                    1f
+                // On enter, if neither the card overlay nor the page content can draw yet on frame 0,
+                // keep the frame transparent so the live card underneath stays visible.
+                val handover = when {
+                    isExiting && exitCard == null -> (p / ExitHandoverProgress).coerceIn(0f, 1f)
+                    !isExiting && !hasCardVisual && contentAlpha <= 0f -> 0f
+                    else -> 1f
                 }
                 // The frame fills with the page's own colour, not the card's: in light mode a card is
                 // white and the page grey, so a card-coloured fill read as a white flash for the
                 // first frames. The card is still there under the tapped element below. The frame
                 // stays opaque, so a dark card's translucent white cannot let the list show through.
-                drawRect(color = pageColor, alpha = handover)
+                if (handover > 0f) {
+                    drawRect(color = pageColor, alpha = handover)
+                }
                 drawContent()
-                // The tapped element rides on top at the frame's width and fades out early, so the
-                // page appears to grow out of it rather than replace it. It is drawn over the page
-                // colour it sits on in the list, so once the frame is back at its bounds it looks
-                // exactly like the card it hands over to. On the way out it fades back in over the
-                // page as the frame closes in.
-                val alpha = when {
-                    exitCard != null -> exitCard
-                    exiting() -> 1f - handover
-                    else -> 1f - (f / CardFadeEnd).coerceIn(0f, 1f)
-                }
-                // Live while the element is still on screen, so it follows what changed on it;
-                // otherwise the still taken on the way in.
-                val useLiveLayer = drawOrigin.hasDrawableLayer()
-                val picture = source.picture
-                if (alpha > 0f && (useLiveLayer || picture != null) && canDrawCardOverlay(bounds.width, bounds.height, size.width)) {
-                    val k = size.width / bounds.width
-                    val dstWidth = bounds.width.roundToInt()
-                    val dstHeight = bounds.height.roundToInt()
-                    withTransform({ scale(k, k, pivot = Offset.Zero) }) {
-                        drawIntoCanvas { canvas ->
-                            canvas.saveLayer(Rect(Offset.Zero, bounds.size), Paint().apply { this.alpha = alpha })
-                            // The tapped row is transparent on its card; keep the card's own tone
-                            // behind it so the strip still reads as that card, not as the page.
-                            drawRect(drawOrigin.color.compositeOver(pageColor), size = bounds.size)
-                            if (useLiveLayer) {
-                                drawLayer(drawOrigin.layer)
-                            } else if (picture != null) {
-                                drawImage(
-                                    picture,
-                                    dstSize = IntSize(dstWidth, dstHeight),
-                                )
-                            }
-                            canvas.restore()
-                        }
-                    }
-                }
             },
     ) {
         Box(
@@ -572,23 +619,77 @@ internal fun ExpandFrame(
                         // to fade to it keeps drawing until the frame reaches the real one.
                         val drawOrigin = liveOrSource(source)
                         val bounds = frame.bounds(drawOrigin, source, freeze = !exiting())
-                        val exitCard = if (exiting() && bounds != null) {
-                            exitCardAlpha(source, drawOrigin, bounds, size.width)
-                        } else {
-                            null
-                        }
                         val p = progress().coerceIn(0f, 1f)
-                        alpha = when {
-                            exitCard != null -> 1f - exitCard
-                            exiting() -> (p / ExitHandoverProgress).coerceIn(0f, 1f)
-                            else -> ((fade().coerceIn(0f, 1f) - CardFadeEnd) / PageFadeLength).coerceIn(0f, 1f)
-                        }
+                        val f = fade().coerceIn(0f, 1f)
+                        alpha = computeContentAlpha(source, drawOrigin, bounds, size.width, p, f, exiting())
                         // A full-screen page starts below the status bar; inside a card-sized frame
                         // that gap is just an empty band, so the page rides up into it.
                         translationY = -statusBars.getTop(this) * (1f - p)
                     }
                 },
         ) { content() }
+        // The tapped element rides on top in its own hardware graphicsLayer so drawLayer(origin.layer)
+        // composites cleanly with hardware alpha instead of using canvas.saveLayer in drawWithContent.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val source = active()
+                    val drawOrigin = source?.let(::liveOrSource)
+                    val bounds = if (source != null && drawOrigin != null) {
+                        frame.bounds(drawOrigin, source, freeze = !exiting())
+                    } else {
+                        null
+                    }
+                    if (source == null || drawOrigin == null || bounds == null) {
+                        alpha = 0f
+                        compositingStrategy = CompositingStrategy.Auto
+                        return@graphicsLayer
+                    }
+                    val p = progress().coerceIn(0f, 1f)
+                    val f = fade().coerceIn(0f, 1f)
+                    val cardAlpha = computeCardAlpha(source, drawOrigin, bounds, size.width, p, f, exiting())
+                    // Do not gate layer alpha on hasDrawableLayer() here: layer.size is updated during
+                    // draw, after this graphicsLayer lambda runs on frame 0, so checking it here would
+                    // lock alpha to 0f for the entire first frame. drawWithContent skips drawing if
+                    // neither live layer nor picture is ready.
+                    val canDraw = cardAlpha > 0f && canDrawCardOverlay(bounds.width, bounds.height, size.width)
+                    alpha = if (canDraw) cardAlpha else 0f
+                    compositingStrategy = if (alpha in 0.001f..0.999f) {
+                        CompositingStrategy.Offscreen
+                    } else {
+                        CompositingStrategy.Auto
+                    }
+                }
+                .drawWithContent {
+                    val source = active() ?: return@drawWithContent
+                    val drawOrigin = liveOrSource(source)
+                    val bounds = frame.bounds(drawOrigin, source, freeze = !exiting()) ?: return@drawWithContent
+                    val p = progress().coerceIn(0f, 1f)
+                    val f = fade().coerceIn(0f, 1f)
+                    val cardAlpha = computeCardAlpha(source, drawOrigin, bounds, size.width, p, f, exiting())
+                    val useLiveLayer = drawOrigin.hasDrawableLayer()
+                    val picture = source.picture
+                    if (cardAlpha > 0f && (useLiveLayer || picture != null) &&
+                        canDrawCardOverlay(bounds.width, bounds.height, size.width)
+                    ) {
+                        val k = size.width / bounds.width
+                        val dstWidth = bounds.width.roundToInt()
+                        val dstHeight = bounds.height.roundToInt()
+                        withTransform({ scale(k, k, pivot = Offset.Zero) }) {
+                            drawRect(drawOrigin.color.compositeOver(pageColor), size = bounds.size)
+                            if (useLiveLayer) {
+                                drawLayer(drawOrigin.layer)
+                            } else if (picture != null) {
+                                drawImage(
+                                    picture,
+                                    dstSize = IntSize(dstWidth, dstHeight),
+                                )
+                            }
+                        }
+                    }
+                },
+        )
     }
 }
 
