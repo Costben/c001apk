@@ -5,6 +5,7 @@ import android.os.Build
 import app.awavenue.c001apk.data.AccountStore
 import app.awavenue.c001apk.data.AppSettings
 import app.awavenue.c001apk.data.BlacklistStore
+import app.awavenue.c001apk.data.ConfigBackupRepository
 import app.awavenue.c001apk.data.ContentFilterStore
 import app.awavenue.c001apk.data.ContentGate
 import app.awavenue.c001apk.data.CoolapkRepository
@@ -64,6 +65,8 @@ class C001apkApp : Application(), SingletonImageLoader.Factory {
         private set
     lateinit var productComparison: ProductComparisonStore
         private set
+    lateinit var configBackup: ConfigBackupRepository
+        private set
     lateinit var apiClient: ApiClient
         private set
     /** The public 秋风 rules, on a transport that never carries the Coolapk session. */
@@ -103,6 +106,19 @@ class C001apkApp : Application(), SingletonImageLoader.Factory {
             signingCertsProvider = { pkg -> installedSigningCertSha256(packageManager, pkg) },
         )
         ignoredUpdates = IgnoredAppUpdateStore(this)
+        configBackup = ConfigBackupRepository(
+            settings = settings,
+            contentFilter = contentFilter,
+            blacklist = blacklist,
+            localFollow = localFollow,
+            history = history,
+            searchHistory = searchHistory,
+            githubSources = githubSources,
+            ignoredUpdates = ignoredUpdates,
+            accounts = accounts,
+            session = session,
+            appVersion = BuildConfig.VERSION_NAME,
+        )
         ApkDownloadManager.init(this)
         MessageCheckWorker.schedule(this)
     }

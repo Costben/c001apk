@@ -71,6 +71,15 @@ class BlacklistStore(context: Context) {
         }
     }
 
+    fun replaceAll(users: List<String>, topics: List<String>) {
+        val cleanUsers = users.distinct().filter { it.isNotEmpty() }
+        val cleanTopics = topics.distinct().filter { it.isNotEmpty() }
+        userBlacklist = cleanUsers
+        topicBlacklist = cleanTopics
+        write(KEY_USER, cleanUsers)
+        write(KEY_TOPIC, cleanTopics)
+    }
+
     fun isUserBlocked(uid: String) = uid.isNotEmpty() && uid in userBlacklist
 
     fun isTopicBlocked(tags: String, title: String, relationTitle: String): Boolean {

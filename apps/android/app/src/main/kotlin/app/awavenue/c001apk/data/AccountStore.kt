@@ -127,6 +127,25 @@ class AccountStore(context: Context, private val session: SessionStore) {
         persist(all, if (removingCurrent) null else current(), notify = removingCurrent && session.isLogin)
     }
 
+    fun exportVault(): JsonObject =
+        readVault() ?: JsonObject(
+            mapOf(
+                "accounts" to JsonArray(withCurrent().map { it.encode() }),
+                "activeUid" to (activeUid?.let(::JsonPrimitive) ?: JsonNull),
+            ),
+        )
+
+    fun restoreVault(vault: JsonObject?, sessid: String) {
+        val decoded = (vault?.get("accounts") as? JsonArray)
+            ?.mapNotNull(SavedAccount::decode)
+            ?.distinctBy { it.uid }
+            .orEmpty()
+        val activeUid = (vault?.get("activeUid") as? JsonPrimitive)?.contentOrNull
+        val active = decoded.firstOrNull { it.uid == activeUid && !it.needsLogin }
+        persist(decoded, active, notify = true)
+        session.restoreSessid(sessid)
+    }
+
     /** Keeps the profile the 我的 page just read, so the account list shows it too. */
     fun refreshCurrent(username: String?, avatar: String?, level: Int?, exp: Int?, nextExp: Int?) {
         val current = current() ?: return

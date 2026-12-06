@@ -40,6 +40,12 @@ class LocalFollowStore(context: Context) {
         secretEnabled = value
     }
 
+    fun replaceAll(entries: List<LocalFollowUser>, secret: Boolean) {
+        val valid = entries.filter { validUid(it.uid) }.distinctBy { it.uid }
+        save(valid)
+        updateSecretEnabled(secret)
+    }
+
     private fun save(entries: List<LocalFollowUser>) {
         val array = JsonArray(
             entries.map {

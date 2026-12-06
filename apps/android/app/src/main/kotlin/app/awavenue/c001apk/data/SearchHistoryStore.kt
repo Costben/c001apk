@@ -33,6 +33,11 @@ class SearchHistoryStore(context: Context) {
         write()
     }
 
+    fun replaceAll(values: List<String>) {
+        keywords = values.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(LIMIT)
+        write()
+    }
+
     private fun read(): List<String> {
         val raw = prefs.getString(KEY, null) ?: return emptyList()
         return runCatching {

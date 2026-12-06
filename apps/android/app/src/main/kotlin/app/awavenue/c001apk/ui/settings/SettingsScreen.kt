@@ -26,6 +26,7 @@ import io.github.suqi8.coui.kmp.icon.dualtone.AppUpdate
 import io.github.suqi8.coui.kmp.icon.dualtone.Appearance
 import io.github.suqi8.coui.kmp.icon.dualtone.BrowseList
 import io.github.suqi8.coui.kmp.icon.dualtone.Device
+import io.github.suqi8.coui.kmp.icon.dualtone.Downloads
 import io.github.suqi8.coui.kmp.icon.dualtone.FollowShield
 import io.github.suqi8.coui.kmp.icon.dualtone.InteractionSliders
 import io.github.suqi8.coui.kmp.icon.dualtone.Message
@@ -149,6 +150,15 @@ fun SettingsScreen() {
                     centerStartAction = true,
                     cardListPosition = CardListPosition.Middle,
                     onClick = rememberHapticClick { navigator.push(Route.SettingsDevice) },
+                )
+                ArrowPreference(
+                    title = "备份与恢复",
+                    startAction = {
+                        SettingsSemanticIcon(COUIIcons.DualTone.Downloads, COUISemanticIconTint.Blue)
+                    },
+                    centerStartAction = true,
+                    cardListPosition = CardListPosition.Middle,
+                    onClick = rememberHapticClick { navigator.push(Route.SettingsBackup) },
                 )
                 ArrowPreference(
                     title = "反馈",

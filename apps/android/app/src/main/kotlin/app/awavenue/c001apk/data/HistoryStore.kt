@@ -120,6 +120,16 @@ class HistoryStore(context: Context) {
     fun list(type: HistoryType): List<FavHistoryItem> =
         (if (type == HistoryType.Fav) favFeeds else historyFeeds).values.sortedByDescending { it.time }
 
+    fun exportMap(type: HistoryType): Map<String, FavHistoryItem> =
+        if (type == HistoryType.Fav) favFeeds else historyFeeds
+
+    fun replaceAll(favs: Map<String, FavHistoryItem>, history: Map<String, FavHistoryItem>) {
+        favFeeds = favs
+        historyFeeds = history
+        write(KEY_FAV, favs)
+        write(KEY_HISTORY, history)
+    }
+
     private fun write(key: String, values: Map<String, FavHistoryItem>) {
         val json = buildJsonObject { values.forEach { (id, item) -> put(id, item.toJson()) } }
         prefs.edit().putString(key, json.toString()).apply()

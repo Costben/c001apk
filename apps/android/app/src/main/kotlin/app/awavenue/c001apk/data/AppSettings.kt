@@ -7,6 +7,13 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.floatOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
 import app.awavenue.c001apk.data.stores.StoreSource
 import app.awavenue.c001apk.ui.home.HomeTab
 
@@ -76,25 +83,16 @@ class AppSettings(context: Context) {
         private set
 
     /**
-     * The home tabs the user hides from the tab row, stored by name as a comma-separated list so
-     * enum order changes never remap the set. Unknown names are dropped on read.
+     * Hidden home tabs.
      */
-    var hiddenHomeTabs by mutableStateOf(
-        prefs.getString(KEY_HIDDEN_HOME_TABS, null)
-            ?.split(',')
-            ?.filter { it in HOME_TAB_NAMES }
-            ?.toSet()
-            .orEmpty(),
-    )
+    var hiddenHomeTabs by mutableStateOf(readHiddenHomeTabs())
         private set
 
     /**
      * What the 关注 page shows: 1 user / 2 topic / 3 product / 4 app / 0 all / 5 the local list. An
      * explicit category from the old 关注内容 setting carries over; the old mixed default becomes 用户.
      */
-    var followSelection by mutableIntStateOf(
-        prefs.getInt(KEY_FOLLOW_SELECTION, prefs.getInt(KEY_FOLLOW_TYPE, 0).takeIf { it in 1..4 } ?: 1),
-    )
+    var followSelection by mutableIntStateOf(readFollowSelection())
         private set
 
     var openInBrowser by mutableStateOf(prefs.getBoolean(KEY_OPEN_IN_BROWSER, false))
@@ -183,25 +181,7 @@ class AppSettings(context: Context) {
         private set
 
     /** Enabled anonymous third-party store IDs for installed-app updates. */
-    var enabledStoreSources by mutableStateOf(
-        prefs.getString(KEY_ENABLED_STORE_SOURCES, null)?.let { raw ->
-            val current = raw.split(',').filterTo(linkedSetOf()) { StoreSource.fromId(it) != null }
-            val migratedVer = prefs.getInt(KEY_STORE_SOURCES_VERSION, 1)
-            if (migratedVer < CURRENT_STORE_SOURCES_VERSION) {
-                val newlyAdded = StoreSource.DEFAULT_IDS - V1_STORE_IDS
-                val merged = (current + newlyAdded).filterTo(linkedSetOf()) { StoreSource.fromId(it) != null }
-                prefs.edit {
-                    putString(KEY_ENABLED_STORE_SOURCES, merged.joinToString(","))
-                    putInt(KEY_STORE_SOURCES_VERSION, CURRENT_STORE_SOURCES_VERSION)
-                }
-                merged
-            } else {
-                current
-            }
-        } ?: StoreSource.DEFAULT_IDS.also {
-            prefs.edit { putInt(KEY_STORE_SOURCES_VERSION, CURRENT_STORE_SOURCES_VERSION) }
-        },
-    )
+    var enabledStoreSources by mutableStateOf(readEnabledStoreSources())
         private set
 
     /** This client's own release check, once per cold start. */
@@ -240,16 +220,20 @@ class AppSettings(context: Context) {
     var onboardingDone by mutableStateOf(prefs.getBoolean(KEY_ONBOARDING_DONE, false))
         private set
 
+    /** Whether credential-including full config backup/restore has been unlocked in Settings. */
+    var fullBackupUnlocked by mutableStateOf(prefs.getBoolean(KEY_FULL_BACKUP_UNLOCKED, false))
+        private set
+
     val installTime: String
-    var deviceParams: DeviceParams
+    var deviceParams by mutableStateOf(
+        readDeviceParams()?.takeIf { it.versionCode == Protocol.VERSION_CODE }
+            ?: DeviceParams.generate(szlmId).also(::writeDeviceParams),
+    )
         private set
 
     init {
         val storedInstallTime = prefs.getString(KEY_INSTALL_TIME, null)
         installTime = storedInstallTime ?: System.currentTimeMillis().toString()
-        val stored = readDeviceParams()
-        deviceParams = stored?.takeIf { it.versionCode == Protocol.VERSION_CODE }
-            ?: DeviceParams.generate(szlmId).also(::writeDeviceParams)
         if (storedInstallTime == null) prefs.edit { putString(KEY_INSTALL_TIME, installTime) }
     }
 
@@ -388,9 +372,144 @@ class AppSettings(context: Context) {
         onboardingDone = false
     }
 
+    fun updateFullBackupUnlocked(value: Boolean) =
+        put { putBoolean(KEY_FULL_BACKUP_UNLOCKED, value) }.also { fullBackupUnlocked = value }
+
     /** Rebuilds the spoofed device profile, and with it the user agent and `X-App-Device`. */
     fun regenerateDeviceParams() {
         deviceParams = DeviceParams.generate(szlmId).also(::writeDeviceParams)
+    }
+
+    fun exportPreferenceEntries(includeDeviceIdentity: Boolean): JsonObject {
+        val excluded = excludedBackupKeys(includeDeviceIdentity)
+        val entries = prefs.all.entries
+            .filter { (key, value) -> key !in excluded && value != null }
+            .sortedBy { it.key }
+        return JsonObject(
+            entries.associate { (key, value) ->
+                val encoded = encodePrefValue(value) ?: return@associate key to null
+                key to encoded
+            }.filterValues { it != null }.mapValues { it.value!! },
+        )
+    }
+
+    fun applyPreferenceEntries(entries: JsonObject, includeDeviceIdentity: Boolean) {
+        val excluded = excludedBackupKeys(includeDeviceIdentity)
+        val editor = prefs.edit()
+        for (existingKey in prefs.all.keys) {
+            if (existingKey !in excluded) editor.remove(existingKey)
+        }
+        for ((key, raw) in entries) {
+            if (key in excluded) continue
+            val obj = raw as? JsonObject ?: continue
+            val type = (obj["t"] as? JsonPrimitive)?.contentOrNull ?: continue
+            val value = obj["v"] as? JsonPrimitive ?: continue
+            when (type) {
+                "b" -> value.booleanOrNull?.let { editor.putBoolean(key, it) }
+                "i" -> value.intOrNull?.let { editor.putInt(key, it) }
+                "l" -> value.longOrNull?.let { editor.putLong(key, it) }
+                "f" -> value.floatOrNull?.let { editor.putFloat(key, it) }
+                "s" -> if (value.isString) editor.putString(key, value.content)
+            }
+        }
+        editor.commit()
+        reloadFromPrefs()
+    }
+
+    private fun reloadFromPrefs() {
+        darkMode = DarkMode.entries.getOrElse(prefs.getInt(KEY_DARK_MODE, 0)) { DarkMode.System }
+        dynamicColor = prefs.getBoolean(KEY_DYNAMIC_COLOR, true)
+        seedColor = prefs.getInt(KEY_SEED_COLOR, 0)
+        fontScale = prefs.getFloat(KEY_FONT_SCALE, 1f)
+        homeTab = prefs.getString(KEY_HOME_TAB_NAME, null)
+            ?: LEGACY_HOME_TABS.getOrNull(prefs.getInt(KEY_HOME_TAB, 2))?.takeIf { it != "Follow" }
+            ?: "Feed"
+        hiddenHomeTabs = readHiddenHomeTabs()
+        followSelection = readFollowSelection()
+        openInBrowser = prefs.getBoolean(KEY_OPEN_IN_BROWSER, false)
+        predictiveBack = prefs.getBoolean(KEY_PREDICTIVE_BACK, true)
+        predictiveBackCardFling = prefs.getBoolean(KEY_PREDICTIVE_BACK_CARD_FLING, false)
+        predictiveBackImageFling = prefs.getBoolean(KEY_PREDICTIVE_BACK_IMAGE_FLING, false)
+        backRevealEffect = BackRevealEffect.fromKey(prefs.getString(KEY_BACK_REVEAL_EFFECT, null))
+        recordHistory = prefs.getBoolean(KEY_RECORD_HISTORY, true)
+        historyCardMode = HistoryCardMode.entries.getOrElse(prefs.getInt(KEY_HISTORY_CARD_MODE, 0)) { HistoryCardMode.Compact }
+        showEmoji = prefs.getBoolean(KEY_SHOW_EMOJI, true)
+        imageBrowseQuality = ImageBrowseQuality.fromKey(prefs.getString(KEY_IMAGE_BROWSE_QUALITY, null))
+        livePhotoAutoPlay = prefs.getBoolean(KEY_LIVE_PHOTO_AUTO_PLAY, true)
+        livePhotoSound = prefs.getBoolean(KEY_LIVE_PHOTO_SOUND, true)
+        showHomeCarousel = prefs.getBoolean(KEY_SHOW_HOME_CAROUSEL, true)
+        showHomeChannels = prefs.getBoolean(KEY_SHOW_HOME_CHANNELS, true)
+        showHomeTopics = prefs.getBoolean(KEY_SHOW_HOME_TOPICS, true)
+        hapticFeedback = prefs.getBoolean(KEY_HAPTIC_FEEDBACK, true)
+        customHaptics = prefs.getBoolean(KEY_CUSTOM_HAPTICS, false)
+        reverseHapticEffects = prefs.getBoolean(KEY_REVERSE_HAPTIC_EFFECTS, false)
+        hapticStrength = HapticStrength.fromName(prefs.getString(KEY_HAPTIC_STRENGTH, null))
+        checkUpdate = prefs.getBoolean(KEY_CHECK_UPDATE, true)
+        appUpdateBadge = prefs.getBoolean(KEY_APP_UPDATE_BADGE, true)
+        appUpdateBadgeCount = prefs.getBoolean(KEY_APP_UPDATE_BADGE_COUNT, false)
+        coolapkUpdateSource = prefs.getBoolean(KEY_COOLAPK_UPDATE_SOURCE, true)
+        enabledStoreSources = readEnabledStoreSources()
+        autoCheckAppUpdate = prefs.getBoolean(KEY_AUTO_CHECK_APP_UPDATE, true)
+        acceptPrereleaseUpdates = prefs.getBoolean(KEY_ACCEPT_PRERELEASE_UPDATES, false)
+        inAppUpdate = prefs.getBoolean(KEY_IN_APP_UPDATE, true)
+        preferredInstallerPackage = prefs.getString(KEY_PREFERRED_INSTALLER_PACKAGE, "").orEmpty()
+        shizukuInstall = prefs.getBoolean(KEY_SHIZUKU_INSTALL, false)
+        showMineDrafts = prefs.getBoolean(KEY_SHOW_MINE_DRAFTS, true)
+        showMineFollow = prefs.getBoolean(KEY_SHOW_MINE_FOLLOW, true)
+        skippedAppUpdateVersion = prefs.getString(KEY_SKIPPED_APP_UPDATE, "").orEmpty()
+        szlmId = prefs.getString(KEY_SZLM_ID, "").orEmpty()
+        onboardingDone = prefs.getBoolean(KEY_ONBOARDING_DONE, false)
+        fullBackupUnlocked = prefs.getBoolean(KEY_FULL_BACKUP_UNLOCKED, false)
+        deviceParams = readDeviceParams()?.takeIf { it.versionCode == Protocol.VERSION_CODE }
+            ?: DeviceParams.generate(szlmId).also(::writeDeviceParams)
+    }
+
+    private fun readHiddenHomeTabs(): Set<String> =
+        prefs.getString(KEY_HIDDEN_HOME_TABS, null)
+            ?.split(',')
+            ?.filter { it in HOME_TAB_NAMES }
+            ?.toSet()
+            .orEmpty()
+
+    private fun readFollowSelection(): Int =
+        prefs.getInt(KEY_FOLLOW_SELECTION, prefs.getInt(KEY_FOLLOW_TYPE, 0).takeIf { it in 1..4 } ?: 1)
+
+    private fun readEnabledStoreSources(): Set<String> =
+        prefs.getString(KEY_ENABLED_STORE_SOURCES, null)?.let { raw ->
+            val current = raw.split(',').filterTo(linkedSetOf()) { StoreSource.fromId(it) != null }
+            val migratedVer = prefs.getInt(KEY_STORE_SOURCES_VERSION, 1)
+            if (migratedVer < CURRENT_STORE_SOURCES_VERSION) {
+                val newlyAdded = StoreSource.DEFAULT_IDS - V1_STORE_IDS
+                val merged = (current + newlyAdded).filterTo(linkedSetOf()) { StoreSource.fromId(it) != null }
+                prefs.edit {
+                    putString(KEY_ENABLED_STORE_SOURCES, merged.joinToString(","))
+                    putInt(KEY_STORE_SOURCES_VERSION, CURRENT_STORE_SOURCES_VERSION)
+                }
+                merged
+            } else {
+                current
+            }
+        } ?: StoreSource.DEFAULT_IDS.also {
+            prefs.edit { putInt(KEY_STORE_SOURCES_VERSION, CURRENT_STORE_SOURCES_VERSION) }
+        }
+
+    private fun excludedBackupKeys(includeDeviceIdentity: Boolean): Set<String> =
+        if (includeDeviceIdentity) {
+            setOf(KEY_FULL_BACKUP_UNLOCKED, KEY_INSTALL_TIME)
+        } else {
+            setOf(KEY_FULL_BACKUP_UNLOCKED, KEY_INSTALL_TIME, KEY_SZLM_ID) + DEVICE_KEYS
+        }
+
+    private fun encodePrefValue(value: Any?): JsonObject? {
+        val (type, primitive) = when (value) {
+            is Boolean -> "b" to JsonPrimitive(value)
+            is Int -> "i" to JsonPrimitive(value)
+            is Long -> "l" to JsonPrimitive(value)
+            is Float -> "f" to JsonPrimitive(value)
+            is String -> "s" to JsonPrimitive(value)
+            else -> return null
+        }
+        return JsonObject(mapOf("t" to JsonPrimitive(type), "v" to primitive))
     }
 
     /** [updateXAppDevice] re-derives the token that encodes manufacturer, brand, model and build. */
@@ -483,6 +602,7 @@ class AppSettings(context: Context) {
         const val KEY_SKIPPED_APP_UPDATE = "skippedAppUpdateVersion"
         const val KEY_SZLM_ID = "szlmId"
         const val KEY_ONBOARDING_DONE = "onboardingDone"
+        const val KEY_FULL_BACKUP_UNLOCKED = "fullBackupUnlocked"
         const val KEY_INSTALL_TIME = "installTime"
         val DEVICE_KEYS = listOf(
             "versionName", "apiVersion", "versionCode", "manufacturer", "brand", "model",

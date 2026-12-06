@@ -51,6 +51,11 @@ class SessionStore(context: Context) {
         prefs.edit { putString(KEY_SESSID, value) }
     }
 
+    internal fun restoreSessid(value: String) {
+        sessid = value
+        prefs.edit { putString(KEY_SESSID, value) }
+    }
+
     /**
      * Bumped whenever the active account changes, so pages built for the previous account are
      * rebuilt and its late responses can be told apart. Not persisted: it only orders this process.

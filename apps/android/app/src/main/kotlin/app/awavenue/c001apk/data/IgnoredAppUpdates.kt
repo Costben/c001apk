@@ -131,6 +131,12 @@ class IgnoredAppUpdateStore(context: Context) {
         }
     }
 
+    fun replaceAll(items: List<IgnoredAppUpdate>) {
+        entries.clear()
+        items.forEach { entries[it.packageName] = it }
+        persist()
+    }
+
     fun isCoolapkIgnored(packageName: String, remoteVersionCode: Long?): Boolean =
         entries[packageName]?.matchesCoolapk(remoteVersionCode) == true
 
