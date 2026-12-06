@@ -71,6 +71,10 @@ class AppSettings(context: Context) {
     var seedColor by mutableIntStateOf(prefs.getInt(KEY_SEED_COLOR, 0))
         private set
 
+    /** Whether to derive a full Monet tonal palette instead of applying the chosen color to accents only. */
+    var monetColoring by mutableStateOf(prefs.getBoolean(KEY_MONET_COLORING, false))
+        private set
+
     var fontScale by mutableFloatStateOf(prefs.getFloat(KEY_FONT_SCALE, 1f))
         private set
 
@@ -242,6 +246,8 @@ class AppSettings(context: Context) {
     fun updateDynamicColor(value: Boolean) = put { putBoolean(KEY_DYNAMIC_COLOR, value) }.also { dynamicColor = value }
 
     fun updateSeedColor(value: Int) = put { putInt(KEY_SEED_COLOR, value) }.also { seedColor = value }
+
+    fun updateMonetColoring(value: Boolean) = put { putBoolean(KEY_MONET_COLORING, value) }.also { monetColoring = value }
 
     fun updateFontScale(value: Float) = put { putFloat(KEY_FONT_SCALE, value) }.also { fontScale = value }
 
@@ -420,6 +426,7 @@ class AppSettings(context: Context) {
         darkMode = DarkMode.entries.getOrElse(prefs.getInt(KEY_DARK_MODE, 0)) { DarkMode.System }
         dynamicColor = prefs.getBoolean(KEY_DYNAMIC_COLOR, true)
         seedColor = prefs.getInt(KEY_SEED_COLOR, 0)
+        monetColoring = prefs.getBoolean(KEY_MONET_COLORING, false)
         fontScale = prefs.getFloat(KEY_FONT_SCALE, 1f)
         homeTab = prefs.getString(KEY_HOME_TAB_NAME, null)
             ?: LEGACY_HOME_TABS.getOrNull(prefs.getInt(KEY_HOME_TAB, 2))?.takeIf { it != "Follow" }
@@ -556,6 +563,7 @@ class AppSettings(context: Context) {
         const val KEY_DARK_MODE = "darkMode"
         const val KEY_DYNAMIC_COLOR = "dynamicColor"
         const val KEY_SEED_COLOR = "staticColor"
+        const val KEY_MONET_COLORING = "monetColoring"
         const val KEY_FONT_SCALE = "fontScale"
         const val KEY_HOME_TAB = "homeTab"
         const val KEY_HOME_TAB_NAME = "homeTabName"

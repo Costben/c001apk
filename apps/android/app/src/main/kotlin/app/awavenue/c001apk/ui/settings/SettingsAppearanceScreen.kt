@@ -86,6 +86,13 @@ fun SettingsAppearanceScreen() {
                     enabled = !settings.dynamicColor,
                     maxHeight = 380.dp,
                 )
+                SwitchPreference(
+                    title = "莫奈取色",
+                    summary = "开启后将主题色衍生至容器与控件，关闭时仅更改强调色",
+                    checked = settings.monetColoring,
+                    onCheckedChange = settings::updateMonetColoring,
+                    cardListPosition = CardListPosition.Middle,
+                )
                 OverlayDropdownPreference(
                     title = "深色模式",
                     items = darkModes.map { it.label },

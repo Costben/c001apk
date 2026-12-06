@@ -5,6 +5,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -57,6 +59,60 @@ private fun Colors.withColorOsSurfaces(dark: Boolean): Colors =
 private const val DefaultLogicalWidthDp = 360f
 
 /**
+ * Replaces only the accent roles on a neutral COUI [Colors] scheme, keeping card/page surfaces,
+ * dividers, summaries, and secondary containers crisp and untinted.
+ */
+private fun Colors.withAccentColor(accent: Color, dark: Boolean): Colors {
+    val lightForeground = accent.luminance() > 0.55f
+    val onAccent = if (lightForeground) Color(0xE6000000) else Color.White
+    val disabledOnButton = if (lightForeground) Color(0x8A000000) else Color(0x8AFFFFFF)
+    val disabledAccent = accent.copy(alpha = 0.30f)
+    return if (dark) {
+        val lifted = lerp(accent, Color.White, 0.28f)
+        copy(
+            primary = accent,
+            onPrimary = onAccent,
+            primaryVariant = accent,
+            onPrimaryVariant = lerp(accent, Color.White, 0.55f),
+            disabledPrimary = disabledAccent,
+            disabledPrimaryButton = disabledAccent,
+            disabledOnPrimaryButton = if (lightForeground) Color(0x8A000000) else disabledOnPrimaryButton,
+            disabledPrimarySlider = disabledAccent,
+            primaryContainer = lifted,
+            onPrimaryContainer = onAccent,
+            tertiaryContainer = accent.copy(alpha = 0.25f),
+            onTertiaryContainer = accent,
+            tertiaryContainerVariant = accent.copy(alpha = 0.25f),
+            sliderKeyPointForeground = lifted,
+            containerTheme = accent,
+            focus = accent.copy(alpha = 0.20f),
+            focusOutline = lifted.copy(alpha = 0.40f),
+        )
+    } else {
+        copy(
+            primary = accent,
+            onPrimary = onAccent,
+            primaryVariant = accent,
+            onPrimaryVariant = lerp(accent, Color.White, 0.68f),
+            disabledPrimary = disabledAccent,
+            disabledOnPrimary = onAccent,
+            disabledPrimaryButton = disabledAccent,
+            disabledOnPrimaryButton = disabledOnButton,
+            disabledPrimarySlider = disabledAccent,
+            primaryContainer = accent,
+            onPrimaryContainer = onAccent,
+            tertiaryContainer = accent.copy(alpha = 0.15f),
+            onTertiaryContainer = accent,
+            tertiaryContainerVariant = accent.copy(alpha = 0.15f),
+            sliderKeyPointForeground = lerp(accent, Color.White, 0.43f),
+            containerTheme = accent,
+            focus = accent.copy(alpha = 0.12f),
+            focusOutline = accent.copy(alpha = 0.40f),
+        )
+    }
+}
+
+/**
  * COUI theme driven by the user's settings: dynamic colour follows the wallpaper, a static
  * palette follows the chosen seed, and the font scale applies above every screen.
  */
@@ -65,32 +121,50 @@ fun AppTheme(
     darkMode: DarkMode,
     dynamicColor: Boolean,
     seedColor: Int,
+    monetColoring: Boolean = false,
     fontScale: Float,
     content: @Composable () -> Unit,
 ) {
-    // 默认 keeps COUI's own blue-and-grey scheme; only the other seeds tint the palette. A seed
-    // only reaches the palette through the Monet modes, because ThemeController ignores keyColor
-    // in the plain Light/Dark/System schemes. Monet modes without a keyColor fall back to the
-    // wallpaper palette, which is what dynamic colour wants.
-    val keyColor = SeedColors.colorAt(seedColor).takeUnless { dynamicColor || seedColor == 0 }
-    val monet = dynamicColor || keyColor != null
+    // 默认 keeps COUI's own blue-and-grey scheme. When [monetColoring] is off, dynamic colour and
+    // seed colours only replace the accent roles over COUI's neutral palette instead of running a
+    // full Monet tonal derivation.
+    val seedKeyColor = SeedColors.colorAt(seedColor).takeUnless { dynamicColor || seedColor == 0 }
+    val hasCustomSource = dynamicColor || seedKeyColor != null
+    val useMonet = monetColoring && hasCustomSource
+    val monetMode = when (darkMode) {
+        DarkMode.System -> ColorSchemeMode.MonetSystem
+        DarkMode.Off -> ColorSchemeMode.MonetLight
+        DarkMode.On -> ColorSchemeMode.MonetDark
+    }
     val mode = when (darkMode) {
-        DarkMode.System -> if (monet) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
-        DarkMode.Off -> if (monet) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
-        DarkMode.On -> if (monet) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
+        DarkMode.System -> if (useMonet) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
+        DarkMode.Off -> if (useMonet) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
+        DarkMode.On -> if (useMonet) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
     }
-    val controller = remember(mode, keyColor) {
-        ThemeController(colorSchemeMode = mode, keyColor = keyColor)
+    val controller = remember(mode, seedKeyColor, useMonet) {
+        ThemeController(colorSchemeMode = mode, keyColor = if (useMonet) seedKeyColor else null)
     }
-    val dark = when (mode) {
-        ColorSchemeMode.System, ColorSchemeMode.MonetSystem -> isSystemInDarkTheme()
-        ColorSchemeMode.Dark, ColorSchemeMode.MonetDark -> true
-        ColorSchemeMode.Light, ColorSchemeMode.MonetLight -> false
+    val dynamicAccent = if (dynamicColor && !useMonet) {
+        val monetController = remember(monetMode) { ThemeController(colorSchemeMode = monetMode) }
+        monetController.currentColors().primary
+    } else {
+        null
     }
-    // The accent roles come from the controller; the page and card surfaces stay ColorOS's, so a
-    // wallpaper or seed changes the highlights without tinting the backgrounds.
+    val accentOverride = when {
+        useMonet -> null
+        dynamicColor -> dynamicAccent
+        seedColor != 0 -> seedKeyColor
+        else -> null
+    }
+    val dark = isAppInDarkTheme(darkMode)
+    // The accent roles come from the controller (or accent override); the page and card surfaces
+    // stay ColorOS's, so a wallpaper or seed changes highlights without tinting the backgrounds.
     val base = controller.currentColors()
-    val colors = remember(base, dark) { base.withColorOsSurfaces(dark) }
+    val colors = remember(base, dark, accentOverride) {
+        base.withColorOsSurfaces(dark).let { surfaced ->
+            if (accentOverride != null) surfaced.withAccentColor(accentOverride, dark) else surfaced
+        }
+    }
     val density = LocalDensity.current
     CompositionLocalProvider(
         LocalDensity provides if (fontScale == 1f) density else density.let {

@@ -33,6 +33,7 @@ fun App(app: C001apkApp, deepLinks: Flow<String> = emptyFlow()) {
             darkMode = app.settings.darkMode,
             dynamicColor = app.settings.dynamicColor,
             seedColor = app.settings.seedColor,
+            monetColoring = app.settings.monetColoring,
             fontScale = app.settings.fontScale,
         ) {
             // COUI 17 frosts every panel and dialog and rims it with a lit edge, and both passes
