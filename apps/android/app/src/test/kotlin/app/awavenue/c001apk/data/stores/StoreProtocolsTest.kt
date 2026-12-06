@@ -558,4 +558,65 @@ class StoreProtocolsTest {
         assertEquals(listOf(200L), filterHistoricalGroups(groups, "fdroid").map { it.versionCode })
         assertEquals(listOf(300L, 200L), filterHistoricalGroups(groups, "wandoujia").map { it.versionCode })
     }
+
+    @Test
+    fun mergeHistoricalVersionsIntegratesAndOrdersGitHubReleases() {
+        val store200 = StoreHistoryVersion(
+            packageName = "com.oss",
+            displayName = "OSS",
+            versionName = "2.0.0",
+            versionCode = 200L,
+            sizeBytes = 10_000L,
+            source = StoreSource.FDROID,
+            updatedAt = 2_000_000L,
+            downloadUrl = "https://fdroid/200.apk",
+        )
+        val gh210Pre = app.awavenue.c001apk.data.GitHubAppRelease(
+            repo = "o/r",
+            tagName = "v2.1.0-pre",
+            releaseName = "2.1.0-pre",
+            htmlUrl = "https://github.com/o/r/releases/tag/v2.1.0-pre",
+            notes = "pre notes",
+            prerelease = true,
+            publishedAt = 3_000L,
+            assets = listOf(
+                app.awavenue.c001apk.data.GitHubApkAsset("app-arm64-v8a.apk", "https://github.com/o/r/210.apk", 12_000L),
+            ),
+        )
+        val gh200 = app.awavenue.c001apk.data.GitHubAppRelease(
+            repo = "o/r",
+            tagName = "v2.0.0",
+            releaseName = "2.0.0",
+            htmlUrl = "https://github.com/o/r/releases/tag/v2.0.0",
+            notes = "release 2.0",
+            prerelease = false,
+            publishedAt = 2_000L,
+            assets = listOf(
+                app.awavenue.c001apk.data.GitHubApkAsset("app-universal.apk", "https://github.com/o/r/200.apk", 10_500L),
+            ),
+        )
+        val gh150NoApk = app.awavenue.c001apk.data.GitHubAppRelease(
+            repo = "o/r",
+            tagName = "v1.5.0",
+            releaseName = "1.5.0",
+            htmlUrl = "https://github.com/o/r/releases/tag/v1.5.0",
+            notes = "src only",
+            prerelease = false,
+            publishedAt = 1_500L,
+            assets = emptyList(),
+        )
+
+        val groups = mergeHistoricalVersions(
+            coolapkOffer = null,
+            storeVersions = listOf(store200),
+            githubReleases = listOf(gh210Pre, gh200, gh150NoApk),
+            deviceAbis = listOf("arm64-v8a"),
+        )
+        assertEquals(listOf("v2.1.0-pre", "2.0.0", "v1.5.0"), groups.map { it.versionName })
+        assertTrue(groups[0].prerelease)
+        assertEquals(listOf("fdroid", "github"), groups[1].offers.map { it.sourceId })
+        assertEquals(3, filterHistoricalGroups(groups, "github").size)
+        val noApkTarget = groups[2].offers.single().target as HistoricalSourceTarget.GitHub
+        assertEquals(null, noApkTarget.asset)
+    }
 }

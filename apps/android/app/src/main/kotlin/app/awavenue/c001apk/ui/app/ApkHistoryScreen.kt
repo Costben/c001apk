@@ -1,5 +1,6 @@
 package app.awavenue.c001apk.ui.app
 
+import android.os.Build
 import android.text.format.Formatter
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -45,6 +46,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.awavenue.c001apk.data.GitHubAppRelease
+import app.awavenue.c001apk.data.GitHubReleaseMatcher
 import app.awavenue.c001apk.data.InAppUpdater
 import app.awavenue.c001apk.data.stores.HistoricalSourceOffer
 import app.awavenue.c001apk.data.stores.HistoricalSourceTarget
@@ -67,6 +70,7 @@ import app.awavenue.c001apk.ui.common.TopBarIconButton
 import app.awavenue.c001apk.ui.common.appDialogButtonColors
 import app.awavenue.c001apk.ui.common.fromToday
 import app.awavenue.c001apk.ui.common.glassSource
+import app.awavenue.c001apk.ui.common.openBrowser
 import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
 import app.awavenue.c001apk.ui.common.rememberHapticClick
 import app.awavenue.c001apk.ui.common.rememberSquircleShape
@@ -96,6 +100,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.overScrollVertical
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
@@ -126,11 +132,18 @@ fun ApkHistoryScreen(route: Route.ApkHistory) {
     val listState = rememberPageListState("apk-history:${route.packageName}")
     BindScrollToTop(listState)
 
+    val githubSource = app.githubSources.sourceFor(route.packageName)
+    val abis = remember { Build.SUPPORTED_ABIS.toList() }
+
     var localApp by remember(route.packageName) { mutableStateOf<InstalledApp?>(null) }
     var loading by remember(route.packageName) { mutableStateOf(true) }
     var loadingMore by remember(route.packageName) { mutableStateOf(false) }
     var refreshNonce by remember(route.packageName) { mutableIntStateOf(0) }
     var storeVersions by remember(route.packageName) { mutableStateOf<List<StoreHistoryVersion>>(emptyList()) }
+    var githubReleases by remember(route.packageName) { mutableStateOf<List<GitHubAppRelease>>(emptyList()) }
+    var githubError by remember(route.packageName) { mutableStateOf<String?>(null) }
+    var githubPage by remember(route.packageName) { mutableIntStateOf(1) }
+    var githubHasMore by remember(route.packageName) { mutableStateOf(false) }
     var failedSources by remember(route.packageName) { mutableStateOf<Map<StoreSource, String>>(emptyMap()) }
     var wdjAppId by remember(route.packageName) { mutableStateOf(route.wandoujiaAppId) }
     var wdjNextOffset by remember(route.packageName) { mutableStateOf<Int?>(null) }
@@ -145,30 +158,70 @@ fun ApkHistoryScreen(route: Route.ApkHistory) {
                 val installed = withContext(Dispatchers.IO) { installedApp(context, route.packageName) }
                 localApp = installed
                 if (installed != null) {
-                    ApkDownloadManager.onPackageInstalled(context, route.packageName, installed.versionCode)
+                    ApkDownloadManager.onPackageInstalled(
+                        context = context,
+                        packageName = route.packageName,
+                        installedVersionCode = installed.versionCode,
+                        installedLastUpdateTime = installed.lastUpdateTime,
+                        fromInstallBroadcast = changedPkg != null,
+                    )
                 }
             }
         }
     }
 
-    LaunchedEffect(route.packageName, refreshNonce, app.settings.enabledStoreSources) {
+    LaunchedEffect(route.packageName, refreshNonce, app.settings.enabledStoreSources, githubSource) {
         loading = true
+        githubError = null
         try {
             val installed = withContext(Dispatchers.IO) { installedApp(context, route.packageName) }
             localApp = installed
             if (installed != null) {
-                ApkDownloadManager.onPackageInstalled(context, route.packageName, installed.versionCode)
+                ApkDownloadManager.onPackageInstalled(
+                    context = context,
+                    packageName = route.packageName,
+                    installedVersionCode = installed.versionCode,
+                    installedLastUpdateTime = installed.lastUpdateTime,
+                    fromInstallBroadcast = false,
+                )
             }
-            val result = app.storeUpdates.lookupHistory(
-                packageName = route.packageName,
-                wandoujiaAppId = route.wandoujiaAppId.takeIf { it > 0L } ?: wdjAppId,
-                installedVersionCode = installed?.versionCode ?: 1L,
-                installedVersionName = installed?.versionName.orEmpty(),
-            )
-            storeVersions = result.versions
-            failedSources = result.failedSources
-            if (result.wandoujiaAppId > 0L) wdjAppId = result.wandoujiaAppId
-            wdjNextOffset = result.wandoujiaNextOffset
+            val (storeResult, ghOutcome) = coroutineScope {
+                val storeDeferred = async {
+                    app.storeUpdates.lookupHistory(
+                        packageName = route.packageName,
+                        wandoujiaAppId = route.wandoujiaAppId.takeIf { it > 0L } ?: wdjAppId,
+                        installedVersionCode = installed?.versionCode ?: 1L,
+                        installedVersionName = installed?.versionName.orEmpty(),
+                    )
+                }
+                val ghDeferred = async {
+                    githubSource?.let { src ->
+                        runCatching { app.githubSources.fetchReleasesPage(src, page = 1) }
+                    }
+                }
+                storeDeferred.await() to ghDeferred.await()
+            }
+            storeVersions = storeResult.versions
+            failedSources = storeResult.failedSources
+            if (storeResult.wandoujiaAppId > 0L) wdjAppId = storeResult.wandoujiaAppId
+            wdjNextOffset = storeResult.wandoujiaNextOffset
+
+            if (ghOutcome != null) {
+                ghOutcome.onSuccess { page ->
+                    githubReleases = page.items
+                    githubPage = 1
+                    githubHasMore = page.hasMore
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    githubReleases = emptyList()
+                    githubHasMore = false
+                    githubError = err.message ?: "GitHub Release 加载失败"
+                }
+            } else {
+                githubReleases = emptyList()
+                githubPage = 1
+                githubHasMore = false
+            }
         } catch (e: CancellationException) {
             throw e
         } finally {
@@ -176,22 +229,42 @@ fun ApkHistoryScreen(route: Route.ApkHistory) {
         }
     }
 
-    fun loadMoreWandoujia() {
-        val next = wdjNextOffset ?: return
+    fun loadMoreHistory() {
+        val nextWdj = wdjNextOffset
+        val nextGhSource = githubSource?.takeIf { githubHasMore }
+        if (nextWdj == null && nextGhSource == null) return
         if (loadingMore || loading) return
         loadingMore = true
         scope.launch {
             try {
-                val page = app.storeUpdates.loadMoreWandoujiaHistory(
-                    packageName = route.packageName,
-                    wandoujiaAppId = wdjAppId,
-                    offset = next,
-                )
-                if (page.appId > 0L) wdjAppId = page.appId
-                storeVersions = (storeVersions + page.items).distinctBy {
-                    "${it.source.id}:${it.versionCode}:${it.downloadUrl}"
+                coroutineScope {
+                    val wdjDeferred = nextWdj?.let { offset ->
+                        async {
+                            app.storeUpdates.loadMoreWandoujiaHistory(
+                                packageName = route.packageName,
+                                wandoujiaAppId = wdjAppId,
+                                offset = offset,
+                            )
+                        }
+                    }
+                    val ghDeferred = nextGhSource?.let { src ->
+                        async {
+                            app.githubSources.fetchReleasesPage(src, page = githubPage + 1)
+                        }
+                    }
+                    wdjDeferred?.await()?.let { page ->
+                        if (page.appId > 0L) wdjAppId = page.appId
+                        storeVersions = (storeVersions + page.items).distinctBy {
+                            "${it.source.id}:${it.versionCode}:${it.downloadUrl}"
+                        }
+                        wdjNextOffset = page.nextOffset
+                    }
+                    ghDeferred?.await()?.let { page ->
+                        githubReleases = (githubReleases + page.items).distinctBy { it.tagName }
+                        githubPage++
+                        githubHasMore = page.hasMore
+                    }
                 }
-                wdjNextOffset = page.nextOffset
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -202,14 +275,14 @@ fun ApkHistoryScreen(route: Route.ApkHistory) {
         }
     }
 
-    LaunchedEffect(listState, wdjNextOffset, loading, loadingMore) {
-        if (wdjNextOffset == null || loading || loadingMore) return@LaunchedEffect
+    LaunchedEffect(listState, wdjNextOffset, githubHasMore, loading, loadingMore) {
+        if ((wdjNextOffset == null && !githubHasMore) || loading || loadingMore) return@LaunchedEffect
         snapshotFlow {
             val layout = listState.layoutInfo
             val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
             layout.totalItemsCount > 0 && last >= layout.totalItemsCount - 2
         }.distinctUntilChanged().filter { it }.collect {
-            loadMoreWandoujia()
+            loadMoreHistory()
         }
     }
 
@@ -241,8 +314,13 @@ fun ApkHistoryScreen(route: Route.ApkHistory) {
         }
     }
 
-    val groups = remember(coolapkOffer, storeVersions) {
-        mergeHistoricalVersions(coolapkOffer = coolapkOffer, storeVersions = storeVersions)
+    val groups = remember(coolapkOffer, storeVersions, githubReleases, abis) {
+        mergeHistoricalVersions(
+            coolapkOffer = coolapkOffer,
+            storeVersions = storeVersions,
+            githubReleases = githubReleases,
+            deviceAbis = abis,
+        )
     }
     val sourceFilters = remember(groups) { availableHistorySources(groups) }
     LaunchedEffect(sourceFilters, selectedFilterSource) {
@@ -310,14 +388,60 @@ fun ApkHistoryScreen(route: Route.ApkHistory) {
                     },
                 )
             }
+
+            is HistoricalSourceTarget.GitHub -> {
+                val asset = target.asset
+                if (asset == null) {
+                    context.openBrowser(target.release.htmlUrl)
+                    return
+                }
+                ApkDownloadManager.startOrToggle(
+                    context = context,
+                    repository = app.repository,
+                    userAgent = app.settings.deviceParams.userAgent,
+                    packageName = route.packageName,
+                    appId = 0,
+                    versionCode = target.release.stateKey,
+                    appName = displayAppName,
+                    versionName = target.release.displayVersion,
+                    logo = resolvedLogo,
+                    directUrl = asset.downloadUrl,
+                    sourceLabel = offer.sourceLabel,
+                )
+            }
+        }
+    }
+
+    fun offerStateKey(group: HistoricalVersionGroup, offer: HistoricalSourceOffer): Long = when (val target = offer.target) {
+        is HistoricalSourceTarget.Coolapk -> target.versionCode
+        is HistoricalSourceTarget.Store -> target.version.versionCode
+        is HistoricalSourceTarget.GitHub -> target.release.stateKey
+    }
+
+    fun isOlderThanInstalled(installed: InstalledApp, group: HistoricalVersionGroup, offer: HistoricalSourceOffer): Boolean {
+        return when (val target = offer.target) {
+            is HistoricalSourceTarget.GitHub -> {
+                if (target.asset == null) return false
+                if (GitHubReleaseMatcher.isSameVersion(installed.versionName, target.release)) return false
+                !GitHubReleaseMatcher.isNewerRelease(installed.versionName, target.release)
+            }
+
+            is HistoricalSourceTarget.Coolapk,
+            is HistoricalSourceTarget.Store,
+            -> group.versionCode > 0L && group.versionCode < installed.versionCode
         }
     }
 
     fun handleOfferAction(group: HistoricalVersionGroup, offer: HistoricalSourceOffer) {
-        val currentState = ApkDownloadManager.stateOf(route.packageName, group.versionCode)
+        val target = offer.target
+        if (target is HistoricalSourceTarget.GitHub && target.asset == null) {
+            context.openBrowser(target.release.htmlUrl)
+            return
+        }
+        val currentState = ApkDownloadManager.stateOf(route.packageName, offerStateKey(group, offer))
         val installed = localApp
         val isIdle = currentState is ApkDownloadState.Idle || currentState is ApkDownloadState.Failed
-        if (isIdle && installed != null && group.versionCode > 0L && group.versionCode < installed.versionCode) {
+        if (isIdle && installed != null && isOlderThanInstalled(installed, group, offer)) {
             pendingDowngrade = PendingDowngradeDownload(group = group, offer = offer, installed = installed)
             return
         }
@@ -375,6 +499,7 @@ fun ApkHistoryScreen(route: Route.ApkHistory) {
                                 packageName = route.packageName,
                                 logo = resolvedLogo,
                                 installed = localApp,
+                                githubRepo = githubSource?.repo,
                                 versionCount = visibleGroups.size,
                             )
                         }
@@ -400,10 +525,13 @@ fun ApkHistoryScreen(route: Route.ApkHistory) {
                             }
 
                             visibleGroups.isEmpty() -> item(key = "empty") {
-                                val failureHint = if (failedSources.isNotEmpty()) {
-                                    failedSources.entries.joinToString("\n") { "${it.key.label}：${it.value}" }
-                                } else {
-                                    "当前启用的历史仓库（豌豆荚 / F-Droid / IzzyOnDroid）未收录该应用，或可点击右上角调整下载源后重试"
+                                val failureHint = buildList {
+                                    githubError?.let { add("GitHub：$it") }
+                                    failedSources.entries.forEach { add("${it.key.label}：${it.value}") }
+                                }.joinToString("\n").ifBlank {
+                                    "当前启用的历史仓库（豌豆荚 / F-Droid / IzzyOnDroid）" +
+                                        (githubSource?.let { "及 GitHub (${it.repo})" } ?: "") +
+                                        "未收录该应用，或可点击右上角调整下载源后重试"
                                 }
                                 Box(
                                     Modifier
@@ -430,7 +558,7 @@ fun ApkHistoryScreen(route: Route.ApkHistory) {
                                         ?: perVersionSourceSelection[group.key]
                                     val activeOffer = group.offers.firstOrNull { it.sourceId == preferredSourceId }
                                         ?: group.offers.first()
-                                    val dlState = ApkDownloadManager.stateOf(route.packageName, group.versionCode)
+                                    val dlState = ApkDownloadManager.stateOf(route.packageName, offerStateKey(group, activeOffer))
                                     HistoryVersionCard(
                                         group = group,
                                         activeOffer = activeOffer,
@@ -444,7 +572,7 @@ fun ApkHistoryScreen(route: Route.ApkHistory) {
                                     )
                                 }
 
-                                if (wdjNextOffset != null) {
+                                if (wdjNextOffset != null || githubHasMore) {
                                     item(key = "load-more") {
                                         Box(
                                             Modifier.fillMaxWidth().padding(vertical = 8.dp),
@@ -455,7 +583,7 @@ fun ApkHistoryScreen(route: Route.ApkHistory) {
                                             } else {
                                                 TextButton(
                                                     text = "加载更多历史版本",
-                                                    onClick = ::loadMoreWandoujia,
+                                                    onClick = ::loadMoreHistory,
                                                 )
                                             }
                                         }
@@ -471,12 +599,17 @@ fun ApkHistoryScreen(route: Route.ApkHistory) {
 
     pendingDowngrade?.let { pending ->
         val installed = pending.installed
+        val selectedLabel = if (pending.group.versionCode > 0L) {
+            "v${pending.group.versionName} (${pending.group.versionCode})"
+        } else {
+            pending.group.versionName
+        }
         @Suppress("OPT_IN_USAGE")
         OverlayAlertDialog(
             buttonColors = appDialogButtonColors(),
             show = true,
             title = "降级安装提示",
-            summary = "所选版本 v${pending.group.versionName} (${pending.group.versionCode}) 低于当前已安装的 v${installed.versionName} (${installed.versionCode})。\n\nAndroid 系统通常不允许直接降级覆盖安装，下载完成后如需安装可能需要先卸载当前版本。是否从「${pending.offer.sourceLabel}」下载该版本？",
+            summary = "所选版本 $selectedLabel 低于当前已安装的 v${installed.versionName} (${installed.versionCode})。\n\nAndroid 系统通常不允许直接降级覆盖安装，下载完成后如需安装可能需要先卸载当前版本。是否从「${pending.offer.sourceLabel}」下载该版本？",
             confirmText = "下载",
             cancelText = "取消",
             onConfirm = {
@@ -514,6 +647,7 @@ private fun HistoryAppHeaderCard(
     packageName: String,
     logo: String,
     installed: InstalledApp?,
+    githubRepo: String?,
     versionCount: Int,
 ) {
     val localIcon = remember(installed) { installed?.icon?.toImageBitmap(240) }
@@ -587,6 +721,16 @@ private fun HistoryAppHeaderCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (!githubRepo.isNullOrBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "GitHub · $githubRepo",
+                        style = COUITheme.textStyles.footnote2,
+                        color = COUITheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -667,8 +811,14 @@ private fun HistoryVersionCard(
 ) {
     val context = LocalContext.current
     var notesExpanded by remember(group.key) { mutableStateOf(false) }
-    val isInstalledVersion = installed != null && group.versionCode == installed.versionCode
+    val ghTarget = activeOffer.target as? HistoricalSourceTarget.GitHub
+    val isInstalledVersion = installed != null && (
+        (group.versionCode > 0L && group.versionCode == installed.versionCode) ||
+            (ghTarget != null && GitHubReleaseMatcher.isSameVersion(installed.versionName, ghTarget.release))
+        )
     val isCoolapkLatest = coolapkVersionCode > 0L && group.versionCode == coolapkVersionCode
+    val isPrerelease = ghTarget?.release?.prerelease ?: group.prerelease
+    val isGitHubWithoutApk = ghTarget != null && ghTarget.asset == null
     val sourceOptions = remember(group.offers, activeOffer.sourceId) {
         group.offers.map { offer ->
             val sizeDesc = offer.sizeLabel.ifBlank {
@@ -716,6 +866,13 @@ private fun HistoryVersionCard(
                                 contentColor = COUITheme.colorScheme.onSurfaceVariantSummary,
                             )
                         }
+                        if (isPrerelease) {
+                            VersionBadgePill(
+                                text = "预发布",
+                                background = COUITheme.colorScheme.secondaryContainer,
+                                contentColor = COUITheme.colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
                     }
 
                     Spacer(Modifier.height(4.dp))
@@ -726,6 +883,7 @@ private fun HistoryVersionCard(
                     val sdkText = group.minSdkVersion.takeIf { it > 0 }?.let { "API $it+" }
                     val metaLine = listOfNotNull(
                         group.versionCode.takeIf { it > 0L }?.let { "v$it" },
+                        ghTarget?.asset?.name?.takeIf { it.isNotBlank() && sizeText.isBlank() },
                         sizeText.takeIf { it.isNotBlank() },
                         dateText.takeIf { it.isNotBlank() },
                         sdkText,
@@ -754,18 +912,19 @@ private fun HistoryVersionCard(
                 }
 
                 Spacer(Modifier.width(10.dp))
+                val idleLabel = if (isGitHubWithoutApk) "网页" else "下载"
                 if (sourceOptions.size > 1) {
                     SplitApkDownloadPill(
-                        state = downloadState,
-                        idleText = "下载",
+                        state = if (isGitHubWithoutApk) ApkDownloadState.Idle else downloadState,
+                        idleText = idleLabel,
                         options = sourceOptions,
                         onSelectSource = onSelectSource,
                         onClick = onActionClick,
                     )
                 } else {
                     ApkDownloadPill(
-                        state = downloadState,
-                        idleText = "下载",
+                        state = if (isGitHubWithoutApk) ApkDownloadState.Idle else downloadState,
+                        idleText = idleLabel,
                         onClick = onActionClick,
                     )
                 }

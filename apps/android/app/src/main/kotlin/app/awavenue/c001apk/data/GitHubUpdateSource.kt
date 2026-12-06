@@ -102,6 +102,11 @@ sealed interface GitHubCheckResult {
     ) : GitHubCheckResult
 }
 
+data class GitHubReleasePage(
+    val items: List<GitHubAppRelease>,
+    val hasMore: Boolean,
+)
+
 /**
  * Persists user-configured GitHub repositories for installed apps (especially open-source apps
  * not listed on Coolapk) and caches release checks across screens.
@@ -157,6 +162,13 @@ class GitHubUpdateSourceStore(
         }
     }
 
+    fun replaceAll(items: List<GitHubUpdateSource>) {
+        sources.clear()
+        items.forEach { sources[it.packageName] = it }
+        cachedChecks.clear()
+        persist()
+    }
+
     suspend fun checkApp(
         source: GitHubUpdateSource,
         installedVersionName: String,
@@ -191,12 +203,50 @@ class GitHubUpdateSourceStore(
         }.awaitAll().filterNotNull()
     }
 
+    suspend fun fetchReleasesPage(
+        source: GitHubUpdateSource,
+        page: Int = 1,
+        perPage: Int = HISTORY_PAGE_SIZE,
+    ): GitHubReleasePage = withContext(Dispatchers.IO) {
+        val safePage = page.coerceAtLeast(1)
+        val safePerPage = perPage.coerceIn(1, 100)
+        val endpoint = "https://api.github.com/repos/${source.repo}/releases?per_page=$safePerPage&page=$safePage"
+        val body = executeGet(
+            endpoint = endpoint,
+            notFoundMessage = "未找到仓库或 Release，请核对仓库名称",
+        )
+        val parsed = GitHubReleaseMatcher.parseReleaseListPage(
+            repo = source.repo,
+            body = body,
+            includePrerelease = source.includePrerelease,
+            perPage = safePerPage,
+        )
+        GitHubReleasePage(items = parsed.first, hasMore = parsed.second)
+    }
+
     private suspend fun fetchRelease(source: GitHubUpdateSource): GitHubAppRelease = withContext(Dispatchers.IO) {
         val endpoint = if (source.includePrerelease) {
             "https://api.github.com/repos/${source.repo}/releases?per_page=15"
         } else {
             "https://api.github.com/repos/${source.repo}/releases/latest"
         }
+        val body = executeGet(
+            endpoint = endpoint,
+            notFoundMessage = if (source.includePrerelease) {
+                "未找到仓库或 Release，请核对仓库名称"
+            } else {
+                "未找到正式版 Release，可开启「包含预发布版本」重试"
+            },
+        )
+        if (source.includePrerelease) {
+            GitHubReleaseMatcher.parseReleaseList(source.repo, body).firstOrNull()
+                ?: throw IllegalArgumentException("未找到可用的 Release")
+        } else {
+            GitHubReleaseMatcher.parseSingleRelease(source.repo, body)
+        }
+    }
+
+    private fun executeGet(endpoint: String, notFoundMessage: String): String {
         val request = Request.Builder()
             .url(endpoint)
             .header("Accept", "application/vnd.github+json")
@@ -205,18 +255,10 @@ class GitHubUpdateSourceStore(
         val (code, body) = http.newCall(request).execute().use { it.code to it.body.string() }
         when (code) {
             403, 429 -> throw IllegalArgumentException("GitHub 请求过于频繁，请稍后重试")
-            404 -> throw IllegalArgumentException(
-                if (source.includePrerelease) "未找到仓库或 Release，请核对仓库名称"
-                else "未找到正式版 Release，可开启「包含预发布版本」重试",
-            )
+            404 -> throw IllegalArgumentException(notFoundMessage)
             !in 200..299 -> throw IllegalArgumentException("GitHub API 返回异常（HTTP $code）")
         }
-        if (source.includePrerelease) {
-            GitHubReleaseMatcher.parseReleaseList(source.repo, body).firstOrNull()
-                ?: throw IllegalArgumentException("未找到可用的 Release")
-        } else {
-            GitHubReleaseMatcher.parseSingleRelease(source.repo, body)
-        }
+        return body
     }
 
     private fun persist() {
@@ -233,6 +275,7 @@ class GitHubUpdateSourceStore(
 
     private companion object {
         const val FILE_NAME = "github_update_sources.json"
+        const val HISTORY_PAGE_SIZE = 20
     }
 }
 
@@ -286,6 +329,27 @@ object GitHubReleaseMatcher {
         val array = runCatching { json.parseToJsonElement(body) as? JsonArray }.getOrNull()
             ?: throw IllegalArgumentException("Release 列表格式异常")
         return array.mapNotNull { (it as? JsonObject)?.let { obj -> parseReleaseObject(repo, obj) } }
+    }
+
+    fun parseReleaseListPage(
+        repo: String,
+        body: String,
+        includePrerelease: Boolean,
+        perPage: Int,
+    ): Pair<List<GitHubAppRelease>, Boolean> {
+        val array = runCatching { json.parseToJsonElement(body) as? JsonArray }.getOrNull()
+            ?: throw IllegalArgumentException("Release 列表格式异常")
+        val items = array.mapNotNull { (it as? JsonObject)?.let { obj -> parseReleaseObject(repo, obj) } }
+            .filter { includePrerelease || !it.prerelease }
+        return items to (array.size >= perPage)
+    }
+
+    fun isSameVersion(installedVersionName: String, release: GitHubAppRelease): Boolean {
+        val localClean = normalizeLooseVersion(installedVersionName)
+        if (localClean.isEmpty()) return false
+        val tagNorm = normalizeLooseVersion(release.tagName)
+        val nameNorm = normalizeLooseVersion(release.releaseName)
+        return localClean == tagNorm || (nameNorm.isNotEmpty() && localClean == nameNorm)
     }
 
     private fun parseReleaseObject(repo: String, obj: JsonObject): GitHubAppRelease? {

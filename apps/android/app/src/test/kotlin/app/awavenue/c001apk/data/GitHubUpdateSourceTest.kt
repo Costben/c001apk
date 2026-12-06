@@ -145,4 +145,40 @@ class GitHubUpdateSourceTest {
         val decodedSources = GitHubUpdateSource.decodeList(GitHubUpdateSource.encodeList(sources))
         assertEquals(sources, decodedSources)
     }
+
+    @Test
+    fun parseReleaseListPageFiltersPrereleasesAndDetectsHasMore() {
+        val json = """
+            [
+              {
+                "draft": false,
+                "prerelease": true,
+                "tag_name": "v2.0.0-rc1",
+                "html_url": "https://github.com/o/r/releases/tag/v2.0.0-rc1",
+                "assets": []
+              },
+              {
+                "draft": false,
+                "prerelease": false,
+                "tag_name": "v1.9.0",
+                "html_url": "https://github.com/o/r/releases/tag/v1.9.0",
+                "assets": []
+              }
+            ]
+        """.trimIndent()
+        val (stableOnly, hasMoreStable) = GitHubReleaseMatcher.parseReleaseListPage("o/r", json, includePrerelease = false, perPage = 2)
+        assertEquals(listOf("v1.9.0"), stableOnly.map { it.tagName })
+        assertTrue(hasMoreStable)
+
+        val (allItems, hasMoreAll) = GitHubReleaseMatcher.parseReleaseListPage("o/r", json, includePrerelease = true, perPage = 5)
+        assertEquals(listOf("v2.0.0-rc1", "v1.9.0"), allItems.map { it.tagName })
+        assertFalse(hasMoreAll)
+    }
+
+    @Test
+    fun isSameVersionMatchesNormalizedTagNames() {
+        assertTrue(GitHubReleaseMatcher.isSameVersion("1.2.3", sampleRelease("v1.2.3")))
+        assertTrue(GitHubReleaseMatcher.isSameVersion("V1.2.3", sampleRelease("release-1", releaseName = "1.2.3")))
+        assertFalse(GitHubReleaseMatcher.isSameVersion("1.2.4", sampleRelease("v1.2.3")))
+    }
 }
