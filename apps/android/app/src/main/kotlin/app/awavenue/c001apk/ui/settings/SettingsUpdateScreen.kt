@@ -22,6 +22,7 @@ import app.awavenue.c001apk.platform.ApkDownloadManager
 import app.awavenue.c001apk.platform.InstallerAppOption
 import app.awavenue.c001apk.platform.ShizukuInstaller
 import app.awavenue.c001apk.ui.LocalApp
+import app.awavenue.c001apk.ui.app.cardListPosition
 import app.awavenue.c001apk.ui.common.appDialogButtonColors
 import app.awavenue.c001apk.ui.common.rememberHapticClick
 import app.awavenue.c001apk.ui.common.toast
@@ -229,30 +230,41 @@ fun SettingsUpdateScreen() {
         item {
             SmallTitle("商店更新源")
             SettingsGroupCard {
+                val markets = StoreSource.MARKET_ENTRIES
                 SwitchPreference(
                     title = "酷安",
                     summary = "从酷安检查已安装应用的更新",
                     checked = settings.coolapkUpdateSource,
                     onCheckedChange = settings::updateCoolapkUpdateSource,
-                    cardListPosition = CardListPosition.Head,
+                    cardListPosition = cardListPosition(0, 1 + markets.size),
                     enabled = settings.checkUpdate,
                 )
-                SwitchPreference(
-                    title = "小米应用商店",
-                    summary = "匿名向小米商店查询已安装应用（上传包名与版本号）",
-                    checked = StoreSource.XIAOMI.id in settings.enabledStoreSources,
-                    onCheckedChange = { settings.setStoreSourceEnabled(StoreSource.XIAOMI, it) },
-                    cardListPosition = CardListPosition.Middle,
-                    enabled = settings.checkUpdate,
-                )
-                SwitchPreference(
-                    title = "豌豆荚",
-                    summary = "匿名向豌豆荚查询已安装应用（上传包名与版本号）",
-                    checked = StoreSource.WANDOUJIA.id in settings.enabledStoreSources,
-                    onCheckedChange = { settings.setStoreSourceEnabled(StoreSource.WANDOUJIA, it) },
-                    cardListPosition = CardListPosition.Tail,
-                    enabled = settings.checkUpdate,
-                )
+                markets.forEachIndexed { index, source ->
+                    SwitchPreference(
+                        title = source.fullName,
+                        summary = source.summary,
+                        checked = source.id in settings.enabledStoreSources,
+                        onCheckedChange = { settings.setStoreSourceEnabled(source, it) },
+                        cardListPosition = cardListPosition(index + 1, 1 + markets.size),
+                        enabled = settings.checkUpdate,
+                    )
+                }
+            }
+        }
+        item {
+            SmallTitle("开源应用商店")
+            SettingsGroupCard {
+                val openSources = StoreSource.OPEN_SOURCE_ENTRIES
+                openSources.forEachIndexed { index, source ->
+                    SwitchPreference(
+                        title = source.fullName,
+                        summary = source.summary,
+                        checked = source.id in settings.enabledStoreSources,
+                        onCheckedChange = { settings.setStoreSourceEnabled(source, it) },
+                        cardListPosition = cardListPosition(index, openSources.size),
+                        enabled = settings.checkUpdate,
+                    )
+                }
             }
         }
         item {

@@ -6,6 +6,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.supervisorScope
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -16,9 +17,12 @@ import java.util.concurrent.ConcurrentHashMap
 class StoreUpdateChecker(
     private val settings: AppSettings,
     baseClient: OkHttpClient,
-    private val clients: List<StoreClient> = listOf(
-        XiaomiStoreClient(baseClient),
-        WandoujiaStoreClient(baseClient),
+    cacheRoot: File? = null,
+    private val signingCertsProvider: ((String) -> Set<String>)? = null,
+    private val clients: List<StoreClient> = buildDefaultClients(
+        settings = settings,
+        baseClient = baseClient,
+        cacheRoot = cacheRoot,
     ),
 ) {
     private val batchLock = Any()
@@ -78,10 +82,12 @@ class StoreUpdateChecker(
             }.awaitAll().flatten()
         }
 
+        val installedCertCache = HashMap<String, Set<String>>()
         val grouped = results
             .filter { candidate ->
                 val local = installedByPkg[candidate.packageName] ?: return@filter false
-                candidate.versionCode > local.versionCode
+                if (candidate.versionCode <= local.versionCode) return@filter false
+                isSignerCompatible(candidate, installedCertCache)
             }
             .groupBy { it.packageName }
             .mapValues { (_, list) ->
@@ -181,7 +187,44 @@ class StoreUpdateChecker(
         }
     }
 
+    private fun isSignerCompatible(
+        candidate: StoreUpdate,
+        certCache: MutableMap<String, Set<String>>,
+    ): Boolean {
+        if (candidate.requiredSigners.isEmpty() || signingCertsProvider == null) return true
+        val installedCerts = certCache.getOrPut(candidate.packageName) {
+            signingCertsProvider.invoke(candidate.packageName)
+        }
+        if (installedCerts.isEmpty()) return true
+        return candidate.requiredSigners.any { required ->
+            installedCerts.any { it.equals(required, ignoreCase = true) }
+        }
+    }
+
     private companion object {
         const val CACHE_TTL_MILLIS = 3 * 60 * 1000L
+
+        fun buildDefaultClients(
+            settings: AppSettings,
+            baseClient: OkHttpClient,
+            cacheRoot: File?,
+        ): List<StoreClient> {
+            val anonSeed = settings.installTime.ifBlank { "c001apk-anonymous" }
+            return buildList {
+                if (cacheRoot != null) {
+                    add(FDroidRepoClient(FDroidRepoClient.FDROID_CONFIG, baseClient, cacheRoot))
+                    add(FDroidRepoClient(FDroidRepoClient.IZZYONDROID_CONFIG, baseClient, cacheRoot))
+                }
+                add(XiaomiStoreClient(baseClient))
+                add(WandoujiaStoreClient(baseClient))
+                add(VivoStoreClient(baseClient))
+                add(OppoStoreClient(baseClient, instanceId = anonSeed))
+                add(HuaweiStoreClient(baseClient, installSeed = anonSeed))
+                add(HonorStoreClient(baseClient, instanceId = anonSeed))
+                add(TapTapStoreClient(baseClient, uidSeed = anonSeed))
+                add(SamsungStoreClient(baseClient, installationId = anonSeed))
+                add(TencentStoreClient(baseClient))
+            }
+        }
     }
 }

@@ -79,3 +79,41 @@ private fun versionCode(packageInfo: PackageInfo): Long =
         @Suppress("DEPRECATION")
         packageInfo.versionCode.toLong()
     }
+
+internal fun installedSigningCertSha256(manager: PackageManager, packageName: String): Set<String> {
+    val info = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            manager.getPackageInfo(
+                packageName,
+                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                PackageManager.GET_SIGNATURES
+            }
+            @Suppress("DEPRECATION")
+            manager.getPackageInfo(packageName, flags)
+        }
+    }.getOrNull() ?: return emptySet()
+    return signingCertSha256(info)
+}
+
+internal fun signingCertSha256(info: PackageInfo): Set<String> {
+    val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        val signingInfo = info.signingInfo ?: return emptySet()
+        if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners
+        else signingInfo.signingCertificateHistory
+    } else {
+        @Suppress("DEPRECATION")
+        info.signatures
+    } ?: return emptySet()
+
+    val md = java.security.MessageDigest.getInstance("SHA-256")
+    return signatures.mapNotNullTo(linkedSetOf()) { sig ->
+        val bytes = sig.toByteArray()
+        if (bytes.isEmpty()) null else md.digest(bytes).joinToString("") { "%02x".format(it) }
+    }
+}

@@ -184,10 +184,23 @@ class AppSettings(context: Context) {
 
     /** Enabled anonymous third-party store IDs for installed-app updates. */
     var enabledStoreSources by mutableStateOf(
-        prefs.getString(KEY_ENABLED_STORE_SOURCES, null)
-            ?.split(',')
-            ?.filterTo(linkedSetOf()) { StoreSource.fromId(it) != null }
-            ?: StoreSource.DEFAULT_IDS,
+        prefs.getString(KEY_ENABLED_STORE_SOURCES, null)?.let { raw ->
+            val current = raw.split(',').filterTo(linkedSetOf()) { StoreSource.fromId(it) != null }
+            val migratedVer = prefs.getInt(KEY_STORE_SOURCES_VERSION, 1)
+            if (migratedVer < CURRENT_STORE_SOURCES_VERSION) {
+                val newlyAdded = StoreSource.DEFAULT_IDS - V1_STORE_IDS
+                val merged = (current + newlyAdded).filterTo(linkedSetOf()) { StoreSource.fromId(it) != null }
+                prefs.edit {
+                    putString(KEY_ENABLED_STORE_SOURCES, merged.joinToString(","))
+                    putInt(KEY_STORE_SOURCES_VERSION, CURRENT_STORE_SOURCES_VERSION)
+                }
+                merged
+            } else {
+                current
+            }
+        } ?: StoreSource.DEFAULT_IDS.also {
+            prefs.edit { putInt(KEY_STORE_SOURCES_VERSION, CURRENT_STORE_SOURCES_VERSION) }
+        },
     )
         private set
 
@@ -457,6 +470,9 @@ class AppSettings(context: Context) {
         const val KEY_APP_UPDATE_BADGE_COUNT = "appUpdateBadgeCount"
         const val KEY_COOLAPK_UPDATE_SOURCE = "coolapkUpdateSource"
         const val KEY_ENABLED_STORE_SOURCES = "enabledStoreSources"
+        const val KEY_STORE_SOURCES_VERSION = "storeSourcesVersion"
+        const val CURRENT_STORE_SOURCES_VERSION = 2
+        val V1_STORE_IDS = setOf("xiaomi", "wandoujia")
         const val KEY_AUTO_CHECK_APP_UPDATE = "autoCheckAppUpdate"
         const val KEY_ACCEPT_PRERELEASE_UPDATES = "acceptPrereleaseUpdates"
         const val KEY_IN_APP_UPDATE = "inAppUpdate"

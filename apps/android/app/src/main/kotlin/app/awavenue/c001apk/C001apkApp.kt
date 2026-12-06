@@ -24,6 +24,7 @@ import app.awavenue.c001apk.network.TwilightRulesClient
 import app.awavenue.c001apk.platform.ApkDownloadManager
 import app.awavenue.c001apk.platform.MessageCheckWorker
 import app.awavenue.c001apk.platform.ShaderCacheGuard
+import app.awavenue.c001apk.platform.installedSigningCertSha256
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -95,7 +96,12 @@ class C001apkApp : Application(), SingletonImageLoader.Factory {
         unread = UnreadStore(this, repository, session)
         updates = UpdateService(settings, BuildConfig.VERSION_NAME, httpClient)
         githubSources = GitHubUpdateSourceStore(this, httpClient)
-        storeUpdates = StoreUpdateChecker(settings, httpClient)
+        storeUpdates = StoreUpdateChecker(
+            settings = settings,
+            baseClient = httpClient,
+            cacheRoot = cacheDir,
+            signingCertsProvider = { pkg -> installedSigningCertSha256(packageManager, pkg) },
+        )
         ignoredUpdates = IgnoredAppUpdateStore(this)
         ApkDownloadManager.init(this)
         MessageCheckWorker.schedule(this)

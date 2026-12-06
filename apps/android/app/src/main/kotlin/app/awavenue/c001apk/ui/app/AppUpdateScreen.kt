@@ -1007,33 +1007,63 @@ internal fun UpdateSourcePickerSheet(
         onDismissRequest = { shown = false },
         onDismissFinished = onDismiss,
     ) {
-        Card(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-            cornerRadius = 17.dp,
-            insideMargin = PaddingValues(0.dp),
-            weight = CardDefaults.GroupWeight,
+        val markets = StoreSource.MARKET_ENTRIES
+        val openSources = StoreSource.OPEN_SOURCE_ENTRIES
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 500.dp),
+            contentPadding = PaddingValues(bottom = 8.dp),
         ) {
-            CheckboxPreference(
-                title = "酷安",
-                summary = "从酷安检查已安装应用的更新",
-                checked = coolapkEnabled,
-                onCheckedChange = onToggleCoolapk,
-                cardListPosition = CardListPosition.Head,
-            )
-            CheckboxPreference(
-                title = "小米应用商店",
-                summary = "匿名批量查询（上传已安装应用包名与版本号）",
-                checked = StoreSource.XIAOMI.id in enabledStores,
-                onCheckedChange = { onToggleStore(StoreSource.XIAOMI, it) },
-                cardListPosition = CardListPosition.Middle,
-            )
-            CheckboxPreference(
-                title = "豌豆荚",
-                summary = "匿名批量查询（上传已安装应用包名与版本号）",
-                checked = StoreSource.WANDOUJIA.id in enabledStores,
-                onCheckedChange = { onToggleStore(StoreSource.WANDOUJIA, it) },
-                cardListPosition = CardListPosition.Tail,
-            )
+            item(key = "header-open-source") {
+                SmallTitle(
+                    text = "开源应用商店",
+                    insideMargin = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                )
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 17.dp,
+                    insideMargin = PaddingValues(0.dp),
+                    weight = CardDefaults.GroupWeight,
+                ) {
+                    openSources.forEachIndexed { index, source ->
+                        CheckboxPreference(
+                            title = source.fullName,
+                            summary = source.summary,
+                            checked = source.id in enabledStores,
+                            onCheckedChange = { onToggleStore(source, it) },
+                            cardListPosition = cardListPosition(index, openSources.size),
+                        )
+                    }
+                }
+            }
+            item(key = "header-markets") {
+                SmallTitle(
+                    text = "应用商店",
+                    insideMargin = PaddingValues(start = 8.dp, top = 14.dp, end = 8.dp, bottom = 8.dp),
+                )
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 17.dp,
+                    insideMargin = PaddingValues(0.dp),
+                    weight = CardDefaults.GroupWeight,
+                ) {
+                    CheckboxPreference(
+                        title = "酷安",
+                        summary = "从酷安检查已安装应用的更新",
+                        checked = coolapkEnabled,
+                        onCheckedChange = onToggleCoolapk,
+                        cardListPosition = cardListPosition(0, 1 + markets.size),
+                    )
+                    markets.forEachIndexed { index, source ->
+                        CheckboxPreference(
+                            title = source.fullName,
+                            summary = source.summary,
+                            checked = source.id in enabledStores,
+                            onCheckedChange = { onToggleStore(source, it) },
+                            cardListPosition = cardListPosition(index + 1, 1 + markets.size),
+                        )
+                    }
+                }
+            }
         }
     }
 }

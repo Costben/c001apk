@@ -76,14 +76,15 @@ SDK 接入回调另核对 [网易易盾官方示例](https://github.com/yidun/ca
 `ui/common/Icons.kt` 中点赞、评论图标的路径数据取自 Material Icons（Apache-2.0）。
 
 2026-12-06，`apps/android/app/src/main/kotlin/app/awavenue/c001apk/data/stores/`
-中的小米应用商店与豌豆荚匿名批量更新检查及下载解析协议实现（`XiaomiSigner.kt`、
-`XiaomiStoreClient.kt`、`WandoujiaM90.kt`、`WandoujiaStoreClient.kt`）参考并移植自
+中的小米应用商店、豌豆荚、F-Droid/IzzyOnDroid 索引、vivo 应用商店、OPPO 软件商店、华为应用市场、
+荣耀应用市场、TapTap、三星应用商店与腾讯应用宝匿名更新检查及下载解析协议实现（`XiaomiSigner.kt`、
+`XiaomiStoreClient.kt`、`WandoujiaM90.kt`、`WandoujiaStoreClient.kt`、`FDroidRepoClient.kt`、
+`VivoStoreClient.kt`、`OppoStoreClient.kt`、`HuaweiStoreClient.kt`、`HonorStoreClient.kt`、
+`TapTapStoreClient.kt`、`SamsungStoreClient.kt`、`TencentStoreClient.kt`）参考并移植自
 [HSSkyBoy/AppMarket](https://github.com/HSSkyBoy/AppMarket)，来源提交
-`0f1d76b49812ac7ccfa7fdca011793015abc9db4`，参考文件：
-`data/src/commonMain/kotlin/top/app/market/data/remote/xiaomi/XiaomiSigner.kt`、
-`XiaomiUrl.kt`、`XiaomiClient.kt`、`XiaomiApi.kt`、`UpdateInfoProtocol.kt`，以及
-`data/src/commonMain/kotlin/top/app/market/data/remote/wandoujia/WandoujiaM90.kt`、
-`WandoujiaSigner.kt`、`WandoujiaApi.kt`。
+`0f1d76b49812ac7ccfa7fdca011793015abc9db4`，参考目录为
+`data/src/commonMain/kotlin/top/app/market/data/remote/{xiaomi,wandoujia,fdroid,vivo,oppo,huawei,honor,taptap,samsung,tencent}/`
+及 `data/src/jvmMain/kotlin/top/app/market/data/remote/fdroid/`。
 原项目采用 Apache-2.0 授权，完整许可证见 [AppMarket Apache-2.0](licenses/AppMarket-Apache-2.0.txt)。
 本项目在移植时改用既有 OkHttp + kotlinx.serialization 网络与存储结构，未引入原项目的
 KMP / Ktor / Koin 框架与 UI 层，并在下载与更新页聚合逻辑中做了独立集成。

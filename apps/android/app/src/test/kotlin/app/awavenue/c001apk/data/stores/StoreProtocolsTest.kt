@@ -1,9 +1,11 @@
 package app.awavenue.c001apk.data.stores
 
+import java.io.StringReader
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -189,5 +191,186 @@ class StoreProtocolsTest {
         assertTrue(dl.url.contains("seq="))
         assertEquals("9ed2fbdd906f02e11a2d626086122786", dl.expectedDigest)
         assertTrue(dl.headers.containsKey("User-Agent"))
+    }
+
+    @Test
+    fun fdroidIndexParserStreamsSuggestedVersionAndEncodesRoundTrip() {
+        val rawIndex = """
+            {
+              "repo": {"timestamp": 1700000000000},
+              "apps": [
+                {
+                  "packageName": "org.example.foss",
+                  "icon": "org.example.foss.png",
+                  "lastUpdated": 1700000000000,
+                  "suggestedVersionCode": "205",
+                  "localized": {
+                    "en-US": {"name": "FOSS App", "summary": "Open tool", "whatsNew": "EN notes"},
+                    "zh-CN": {"name": "开源应用", "whatsNew": "修复同步问题"}
+                  }
+                }
+              ],
+              "packages": {
+                "org.example.foss": [
+                  {
+                    "versionName": "2.1.0-beta",
+                    "versionCode": 210,
+                    "apkName": "org.example.foss_210.apk",
+                    "size": 1234,
+                    "hashType": "sha256",
+                    "hash": "BBBB",
+                    "signer": "SIG1"
+                  },
+                  {
+                    "versionName": "2.0.5",
+                    "versionCode": 205,
+                    "apkName": "org.example.foss_205.apk",
+                    "size": 5678,
+                    "hashType": "sha256",
+                    "hash": "ABCD1234",
+                    "signer": "CAFEBABE"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val parsed = FDroidIndexParser.parse(StringReader(rawIndex), "https://mirror.nju.edu.cn/fdroid/repo")
+        val entry = parsed.find("org.example.foss")
+        assertNotNull(entry)
+        assertEquals("开源应用", entry!!.displayName)
+        assertEquals("Open tool", entry.summary)
+        assertEquals("修复同步问题", entry.whatsNew)
+        assertEquals(205L, entry.versionCode)
+        assertEquals("2.0.5", entry.versionName)
+        assertEquals("org.example.foss_205.apk", entry.apkName)
+        assertEquals("abcd1234", entry.apkHash)
+        assertEquals("cafebabe", entry.signer)
+
+        val decoded = FDroidIndexParser.decode(FDroidIndexParser.encode(entry))
+        assertEquals(entry, decoded)
+    }
+
+    @Test
+    fun vivoParsesSnapshotAndUpgradesHttpsHosts() {
+        assertEquals(
+            "https://imgwsdl.vivo.com.cn/appstore/a.apk",
+            VivoStoreClient.vivoHttpsUrl("http://img.wsdl.vivo.com.cn/appstore/a.apk"),
+        )
+        assertEquals(
+            "https://cdn.vivo.com.cn/app.apk",
+            VivoStoreClient.secureVivoDownloadUrl("http://cdn.vivo.com.cn/app.apk"),
+        )
+        assertEquals(null, VivoStoreClient.secureVivoDownloadUrl("https://evil.example.com/a.apk"))
+
+        val xml = """
+            <Package info="1">
+              <id><![CDATA[12345]]></id>
+              <package_name><![CDATA[com.vivo.demo]]></package_name>
+              <title_zh><![CDATA[示例应用]]></title_zh>
+              <version_name><![CDATA[3.1.0]]></version_name>
+              <version_code><![CDATA[310]]></version_code>
+              <size><![CDATA[1024]]></size>
+              <icon_url><![CDATA[http://img.wsdl.vivo.com.cn/icon.png]]></icon_url>
+              <download_url><![CDATA[http://appstore.vivo.com.cn/dl?id=12345]]></download_url>
+              <introduction><![CDATA[第一行<br/>第二行]]></introduction>
+            </Package>
+        """.trimIndent()
+        val update = VivoStoreClient.parsePackageSnapshotXml(xml, "com.vivo.demo")
+        assertNotNull(update)
+        assertEquals(StoreSource.VIVO, update!!.source)
+        assertEquals(12345L, update.appId)
+        assertEquals(310L, update.versionCode)
+        assertEquals(1024L * 1024L, update.sizeBytes)
+        assertEquals("https://imgwsdl.vivo.com.cn/icon.png", update.iconUrl)
+        assertEquals("第一行\n第二行", update.changeLog)
+    }
+
+    @Test
+    fun oppoSignerAndRequestEncodingAreDeterministic() {
+        val openId = OppoSigner.openId("test-seed")
+        assertEquals(3, openId.trimStart('/').split('/').size)
+        val headersA = OppoSigner.headers("POST", "https://api-cn.store.heytapmobi.com/update/global/v1/check", "seed-1")
+        assertEquals("realme#20171#CN", headersA["appid"])
+        assertTrue(headersA["sign"].orEmpty().length == 32)
+        assertTrue(headersA["sg"].orEmpty().length in 32..40)
+
+        val encoded = OppoStoreClient.encodeUpdateRequest(
+            listOf(StorePackage("com.oppo.demo", 100L, "1.0.0")),
+        )
+        assertTrue(encoded.isNotEmpty())
+        assertTrue(encoded.decodeToString().contains("com.oppo.demo"))
+    }
+
+    @Test
+    fun honorTapTapSamsungAndTencentParsersAndSignersWork() {
+        val honorSig = HonorStoreClient.sign("/api/system/updater/v1/check/app/update", 1700000000000L, "trace1", "{}")
+        assertEquals(64, honorSig.length)
+
+        val tapSig1 = TapTapStoreClient.tapTapFormSignature(
+            mapOf("identifiers" to "com.game.a", "time" to "1700000000", "nonce" to "abcde"),
+            "V=1&PN=TapTap",
+        )
+        val tapSig2 = TapTapStoreClient.tapTapFormSignature(
+            mapOf("nonce" to "abcde", "time" to "1700000000", "identifiers" to "com.game.a"),
+            "V=1&PN=TapTap",
+        )
+        assertEquals(32, tapSig1.length)
+        assertEquals(tapSig1, tapSig2)
+
+        val samsungXml = """
+            <?xml version="1.0" encoding="UTF-8" ?>
+            <SamsungProtocol version="7.8">
+              <response returnCode="0">
+                <list>
+                  <value name="GUID">com.sec.demo</value>
+                  <value name="productName"><![CDATA[三星示例 &amp; 工具]]></value>
+                  <value name="versionCode">42</value>
+                </list>
+              </response>
+            </SamsungProtocol>
+        """.trimIndent()
+        val parsedXml = SamsungStoreClient.parseResponseXml(samsungXml)
+        assertEquals(0, parsedXml.returnCode)
+        assertEquals(1, parsedXml.lists.size)
+        assertEquals("com.sec.demo", parsedXml.lists[0]["GUID"])
+        assertEquals("三星示例 & 工具", parsedXml.lists[0]["productName"])
+
+        val tencentJson = """
+            {
+              "ret": "0",
+              "app_detail_records": {
+                "com.qq.demo": {
+                  "apk_all_data": {
+                    "package_name": "com.qq.demo",
+                    "app_id": "555",
+                    "name": "腾讯示例",
+                    "version_name": "5.0.0",
+                    "version_code": "500",
+                    "size_byte": "1048576",
+                    "url": "http://imtt.dd.qq.com/demo.apk",
+                    "sha256": "${"a".repeat(64)}",
+                    "signatureSha256": "${"b".repeat(64)}",
+                    "feature": "新功能上线"
+                  },
+                  "app_info": {
+                    "online_status": "1"
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val tencentUpdate = TencentStoreClient.parseDetail("com.qq.demo", tencentJson)
+        assertNotNull(tencentUpdate)
+        assertEquals(StoreSource.TENCENT, tencentUpdate!!.source)
+        assertEquals("https://imtt.dd.qq.com/demo.apk", tencentUpdate.downloadUrl)
+        assertEquals(listOf("b".repeat(64)), tencentUpdate.requiredSigners)
+        assertEquals("a".repeat(64), tencentUpdate.metadata["sha256"])
+
+        assertTrue(StoreSource.FDROID in StoreSource.OPEN_SOURCE_ENTRIES)
+        assertTrue(StoreSource.IZZYONDROID in StoreSource.OPEN_SOURCE_ENTRIES)
+        assertTrue(StoreSource.VIVO in StoreSource.MARKET_ENTRIES)
+        assertFalse(StoreSource.TENCENT.id in StoreSource.DEFAULT_IDS)
+        assertTrue(StoreSource.FDROID.id in StoreSource.DEFAULT_IDS)
+        assertTrue(StoreSource.VIVO.id in StoreSource.DEFAULT_IDS)
     }
 }
