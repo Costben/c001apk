@@ -234,7 +234,13 @@ fun ApkScreen(packageName: String) {
             localApp = latest
             state.localLoaded = true
             if (latest != null) {
-                ApkDownloadManager.onPackageInstalled(context, packageName, latest.versionCode)
+                ApkDownloadManager.onPackageInstalled(
+                    context = context,
+                    packageName = packageName,
+                    installedVersionCode = latest.versionCode,
+                    installedLastUpdateTime = latest.lastUpdateTime,
+                    fromInstallBroadcast = changedPkg != null,
+                )
                 InstalledAppUpdateState.refreshIfNeeded(context, app.repository, force = true)
             }
         }

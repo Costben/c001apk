@@ -22,8 +22,12 @@ import app.awavenue.c001apk.ui.common.toast
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -36,6 +40,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -43,6 +48,7 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 data class ResolvedApkDownload(
     val url: String,
@@ -193,9 +199,17 @@ object ApkDownloadManager {
     private const val META_FILE_NAME = "apk_downloads.json"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val ioDispatcher = Dispatchers.IO.limitedParallelism(1)
     private val jobs = ConcurrentHashMap<String, Job>()
+    private val activeCalls = ConcurrentHashMap<String, Call>()
     private val resolvedUrls = ConcurrentHashMap<String, String>()
     private val resolvers = ConcurrentHashMap<String, suspend () -> ResolvedApkDownload>()
+    private val mutationGeneration = AtomicLong(0L)
+
+    @Volatile
+    private var appContextRef: Context? = null
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -211,6 +225,7 @@ object ApkDownloadManager {
     private var initialized = false
 
     fun init(context: Context) {
+        appContextRef = context.applicationContext
         if (initialized) return
         initialized = true
         refreshFromDisk(context)
@@ -218,10 +233,13 @@ object ApkDownloadManager {
 
     fun refreshFromDisk(context: Context) {
         val appContext = context.applicationContext
+        appContextRef = appContext
+        val startGen = mutationGeneration.get()
         scope.launch {
-            val loaded = withContext(Dispatchers.IO) {
+            val loaded = withContext(ioDispatcher) {
                 loadAndReconcile(appContext)
             }
+            if (mutationGeneration.get() != startGen) return@launch
             applyReconciled(appContext, loaded)
         }
     }
@@ -429,6 +447,7 @@ object ApkDownloadManager {
         resolveDownload: (suspend () -> ResolvedApkDownload)? = null,
     ) {
         val appContext = context.applicationContext
+        appContextRef = appContext
         val current = stateOf(packageName, versionCode)
         when (current) {
             is ApkDownloadState.Resolving,
@@ -449,7 +468,9 @@ object ApkDownloadManager {
             -> Unit
         }
 
+        mutationGeneration.incrementAndGet()
         jobs.remove(packageName)?.cancel()
+        activeCalls.remove(packageName)?.cancel()
         val now = System.currentTimeMillis()
         val prevMeta = metas[packageName]
         val apkFile = cachedApkFile(appContext, packageName, versionCode)
@@ -494,13 +515,16 @@ object ApkDownloadManager {
         states[packageName] = ApkDownloadState.Resolving(versionCode)
         persistMetas(appContext)
 
-        val job = scope.launch {
+        lateinit var job: Job
+        job = scope.launch {
             val tmpFile = File(apkFile.parentFile, "${apkFile.name}.tmp")
             try {
                 // Reuse an already downloaded, verified APK of the exact same package & version.
-                val cachedCheck = withContext(Dispatchers.IO) {
+                val cachedCheck = withContext(ioDispatcher) {
                     if (apkFile.exists() && apkFile.length() > 0L) verifyApkFile(appContext, apkFile, packageName) else null
                 }
+                ensureActive()
+                if (jobs[packageName] !== job) return@launch
                 if (cachedCheck is ApkVerifyResult.Valid) {
                     val realVerCode = packageVersionCode(cachedCheck.info)
                     metas[packageName] = (metas[packageName] ?: updatedMeta).copy(
@@ -514,17 +538,20 @@ object ApkDownloadManager {
                     launchInstaller(context, apkFile)
                     return@launch
                 } else if (cachedCheck is ApkVerifyResult.Invalid) {
-                    withContext(Dispatchers.IO) { apkFile.delete() }
+                    withContext(ioDispatcher) { apkFile.delete() }
                 }
 
                 val target: ResolvedApkDownload = when {
                     activeResolver != null -> activeResolver().also { resolved ->
-                        metas[packageName] = (metas[packageName] ?: updatedMeta).copy(
-                            directUrl = resolved.url,
-                            directHeaders = resolved.headers,
-                            expectedDigest = resolved.expectedDigest,
-                        )
-                        persistMetas(appContext)
+                        ensureActive()
+                        if (jobs[packageName] === job) {
+                            metas[packageName] = (metas[packageName] ?: updatedMeta).copy(
+                                directUrl = resolved.url,
+                                directHeaders = resolved.headers,
+                                expectedDigest = resolved.expectedDigest,
+                            )
+                            persistMetas(appContext)
+                        }
                     }
                     resolvedDirectUrl.isNotBlank() -> ResolvedApkDownload(
                         url = resolvedDirectUrl,
@@ -541,9 +568,12 @@ object ApkDownloadManager {
                         ResolvedApkDownload(url = coolapkUrl.orEmpty())
                     }
                 }
+                ensureActive()
+                if (jobs[packageName] !== job) return@launch
 
                 if (target.url.isBlank()) {
                     states[packageName] = ApkDownloadState.Failed(versionCode, "无法获取下载链接")
+                    persistMetas(appContext)
                     appContext.toast("无法获取下载链接，请稍后重试")
                     return@launch
                 }
@@ -558,6 +588,7 @@ object ApkDownloadManager {
 
                 val downloaded = withContext(Dispatchers.IO) {
                     streamDownload(
+                        packageName = packageName,
                         url = target.url,
                         userAgent = userAgent,
                         extraHeaders = target.headers,
@@ -566,7 +597,7 @@ object ApkDownloadManager {
                         destFile = apkFile,
                         onProgress = { progress, readBytes, totalBytes, speedBytesPerSec ->
                             scope.launch {
-                                if (states[packageName] is ApkDownloadState.Downloading) {
+                                if (jobs[packageName] === job && states[packageName] is ApkDownloadState.Downloading) {
                                     states[packageName] = ApkDownloadState.Downloading(
                                         versionCode = versionCode,
                                         progress = progress,
@@ -583,18 +614,30 @@ object ApkDownloadManager {
                         },
                     )
                 }
+                ensureActive()
+                if (jobs[packageName] !== job) {
+                    withContext(NonCancellable + ioDispatcher) {
+                        tmpFile.delete()
+                        apkFile.delete()
+                    }
+                    return@launch
+                }
 
                 if (!downloaded) {
                     states[packageName] = ApkDownloadState.Failed(versionCode, "下载未完成")
+                    persistMetas(appContext)
                     appContext.toast("下载未完成，请重试")
                     return@launch
                 }
 
-                val verification = withContext(Dispatchers.IO) { verifyApkFile(appContext, apkFile, packageName) }
+                val verification = withContext(ioDispatcher) { verifyApkFile(appContext, apkFile, packageName) }
+                ensureActive()
+                if (jobs[packageName] !== job) return@launch
                 when (verification) {
                     is ApkVerifyResult.Invalid -> {
-                        withContext(Dispatchers.IO) { apkFile.delete() }
+                        withContext(ioDispatcher) { apkFile.delete() }
                         states[packageName] = ApkDownloadState.Failed(versionCode, verification.reason)
+                        persistMetas(appContext)
                         appContext.toast(verification.reason)
                         return@launch
                     }
@@ -612,32 +655,56 @@ object ApkDownloadManager {
                     }
                 }
             } catch (e: CancellationException) {
-                withContext(Dispatchers.IO) { tmpFile.delete() }
-                if (states[packageName] !is ApkDownloadState.ReadyToInstall) {
+                withContext(NonCancellable + ioDispatcher) { tmpFile.delete() }
+                if (jobs[packageName] === job && states[packageName] !is ApkDownloadState.ReadyToInstall) {
                     states.remove(packageName)
                 }
                 throw e
             } catch (e: Exception) {
-                withContext(Dispatchers.IO) { tmpFile.delete() }
+                if (!currentCoroutineContext().isActive || jobs[packageName] !== job) {
+                    withContext(NonCancellable + ioDispatcher) { tmpFile.delete() }
+                    throw CancellationException("Download cancelled", e)
+                }
+                withContext(ioDispatcher) { tmpFile.delete() }
                 resolvedUrls.remove(cacheKey)
                 val msg = e.message?.takeIf { it.isNotBlank() } ?: "网络异常"
                 states[packageName] = ApkDownloadState.Failed(versionCode, msg)
+                persistMetas(appContext)
                 appContext.toast("下载失败：$msg")
             } finally {
-                jobs.remove(packageName)
+                if (jobs[packageName] === job) {
+                    jobs.remove(packageName)
+                }
             }
         }
         jobs[packageName] = job
     }
 
     fun cancel(packageName: String) {
+        mutationGeneration.incrementAndGet()
         jobs.remove(packageName)?.cancel()
+        activeCalls.remove(packageName)?.cancel()
         states.remove(packageName)
+        val removedMeta = metas.remove(packageName)
+        appContextRef?.let { appContext ->
+            persistMetas(appContext)
+            val updatesDir = File(appContext.cacheDir, "updates")
+            val tmpTarget = removedMeta?.fileName?.takeIf { it.isNotEmpty() }?.let { File(updatesDir, "$it.tmp") }
+            val verTmp = removedMeta?.versionCode?.takeIf { it > 0L }?.let {
+                val apk = cachedApkFile(appContext, packageName, it)
+                File(apk.parentFile, "${apk.name}.tmp")
+            }
+            scope.launch(ioDispatcher) {
+                tmpTarget?.delete()
+                verTmp?.delete()
+            }
+        }
     }
 
     fun install(context: Context, entry: ApkDownloadEntry) {
         val file = entry.file ?: return
         if (!file.exists()) {
+            mutationGeneration.incrementAndGet()
             states.remove(entry.packageName)
             metas.remove(entry.packageName)
             persistMetas(context.applicationContext)
@@ -649,7 +716,11 @@ object ApkDownloadManager {
 
     fun remove(context: Context, packageName: String) {
         val appContext = context.applicationContext
+        appContextRef = appContext
+        mutationGeneration.incrementAndGet()
         jobs.remove(packageName)?.cancel()
+        activeCalls.remove(packageName)?.cancel()
+        resolvedUrls.keys.removeAll { it.startsWith("$packageName:") }
         val currentState = states.remove(packageName)
         val removedMeta = metas.remove(packageName)
         persistMetas(appContext)
@@ -661,11 +732,27 @@ object ApkDownloadManager {
             val ver = removedMeta?.versionCode ?: 0L
             if (ver > 0L) add(cachedApkFile(appContext, packageName, ver))
         }.distinctBy { it.absolutePath }
+        val safePrefix = "apk-${safePackageSegment(packageName)}-"
 
-        scope.launch(Dispatchers.IO) {
+        scope.launch(ioDispatcher) {
             for (file in targetFiles) {
                 file.delete()
                 File(file.parentFile, "${file.name}.tmp").delete()
+            }
+            // Sweep any older or differently named APKs/temps for this package so refreshFromDisk
+            // cannot rediscover and resurrect the removed task on re-entry.
+            updatesDir.listFiles()?.forEach { file ->
+                if (!file.isFile) return@forEach
+                val matchesPrefix = file.name.startsWith(safePrefix)
+                val matchesArchive = file.name.endsWith(".apk", ignoreCase = true) &&
+                    parseArchiveInfo(appContext, file)?.let { info ->
+                        val pkg = info.packageName.orEmpty().ifEmpty { info.applicationInfo?.packageName.orEmpty() }
+                        pkg == packageName
+                    } == true
+                if (matchesPrefix || matchesArchive) {
+                    file.delete()
+                    File(updatesDir, "${file.name}.tmp").delete()
+                }
             }
         }
     }
@@ -683,21 +770,38 @@ object ApkDownloadManager {
 
     fun clearAll(context: Context) {
         val appContext = context.applicationContext
+        appContextRef = appContext
+        mutationGeneration.incrementAndGet()
         for (pkg in jobs.keys.toList()) {
             jobs.remove(pkg)?.cancel()
         }
+        for (pkg in activeCalls.keys.toList()) {
+            activeCalls.remove(pkg)?.cancel()
+        }
+        resolvedUrls.clear()
         states.clear()
         metas.clear()
         persistMetas(appContext)
-        scope.launch(Dispatchers.IO) {
+        scope.launch(ioDispatcher) {
             File(appContext.cacheDir, "updates")
                 .listFiles()
                 ?.forEach { if (it.isFile) it.delete() }
         }
     }
 
-    /** Clears state and removes the cached APK once [packageName] is installed at >= target version. */
-    fun onPackageInstalled(context: Context, packageName: String, installedVersionCode: Long) {
+    /**
+     * Clears state and removes the cached APK once [packageName] is installed at >= target version.
+     * When [fromInstallBroadcast] is false (lifecycle ON_RESUME or screen open), only clears if
+     * [installedLastUpdateTime] is strictly newer than the downloaded APK timestamp so cancelling
+     * the installer for an already-installed or older version keeps the task in DownloadManager.
+     */
+    fun onPackageInstalled(
+        context: Context,
+        packageName: String,
+        installedVersionCode: Long,
+        installedLastUpdateTime: Long = -1L,
+        fromInstallBroadcast: Boolean = true,
+    ) {
         val current = states[packageName]
         val meta = metas[packageName]
         val stateVersion = when (current) {
@@ -708,15 +812,26 @@ object ApkDownloadManager {
             else -> null
         }
         val compareVersion = meta?.apkVersionCode?.takeIf { it > 0L } ?: stateVersion
-        if (compareVersion != null && compareVersion > 0L && installedVersionCode >= compareVersion) {
-            jobs.remove(packageName)?.cancel()
-            states.remove(packageName)
-            metas.remove(packageName)
-            persistMetas(context.applicationContext)
-            val file = (current as? ApkDownloadState.ReadyToInstall)?.file
-                ?: stateVersion?.let { cachedApkFile(context.applicationContext, packageName, it) }
-            if (file != null) scope.launch(Dispatchers.IO) { file.delete() }
+        if (compareVersion == null || compareVersion <= 0L || installedVersionCode < compareVersion) {
+            return
         }
+        if (!fromInstallBroadcast) {
+            val downloadedAt = meta?.updatedAt?.takeIf { it > 0L }
+                ?: (current as? ApkDownloadState.ReadyToInstall)?.file?.lastModified()?.takeIf { it > 0L }
+                ?: 0L
+            if (installedLastUpdateTime <= 0L || downloadedAt <= 0L || installedLastUpdateTime <= downloadedAt) {
+                return
+            }
+        }
+        mutationGeneration.incrementAndGet()
+        jobs.remove(packageName)?.cancel()
+        activeCalls.remove(packageName)?.cancel()
+        states.remove(packageName)
+        metas.remove(packageName)
+        persistMetas(context.applicationContext)
+        val file = (current as? ApkDownloadState.ReadyToInstall)?.file
+            ?: stateVersion?.let { cachedApkFile(context.applicationContext, packageName, it) }
+        if (file != null) scope.launch(ioDispatcher) { file.delete() }
     }
 
     /** Loads the embedded app icon from a downloaded APK file for offline fallback rendering. */
@@ -729,6 +844,7 @@ object ApkDownloadManager {
     }.getOrNull()
 
     private suspend fun streamDownload(
+        packageName: String,
         url: String,
         userAgent: String,
         extraHeaders: Map<String, String>,
@@ -751,86 +867,102 @@ object ApkDownloadManager {
         val digestAlgorithm = digestAlgorithmFor(expectedDigest)
         val digest = digestAlgorithm?.let { MessageDigest.getInstance(it) }
 
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IllegalStateException("HTTP ${response.code}")
-            }
-            val body = response.body
-            val totalBytes = body.contentLength()
-            var downloadedBytes = 0L
+        val call = client.newCall(request)
+        activeCalls[packageName] = call
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("HTTP ${response.code}")
+                }
+                val body = response.body
+                val totalBytes = body.contentLength()
+                var downloadedBytes = 0L
 
-            destFile.parentFile?.mkdirs()
-            tmpFile.delete()
-            body.byteStream().use { input ->
-                FileOutputStream(tmpFile).use { output ->
-                    val buffer = ByteArray(16 * 1024)
-                    var lastEmit = 0L
-                    var speedWindowStart = System.currentTimeMillis()
-                    var speedWindowBytes = 0L
-                    var smoothedSpeed = 0L
-                    while (true) {
-                        if (!kotlinx.coroutines.currentCoroutineContext().isActive) {
-                            throw CancellationException()
-                        }
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        output.write(buffer, 0, read)
-                        digest?.update(buffer, 0, read)
-                        downloadedBytes += read
-                        speedWindowBytes += read
+                destFile.parentFile?.mkdirs()
+                tmpFile.delete()
+                body.byteStream().use { input ->
+                    FileOutputStream(tmpFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var lastEmit = 0L
+                        var speedWindowStart = System.currentTimeMillis()
+                        var speedWindowBytes = 0L
+                        var smoothedSpeed = 0L
+                        while (true) {
+                            if (!currentCoroutineContext().isActive) {
+                                throw CancellationException()
+                            }
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            digest?.update(buffer, 0, read)
+                            downloadedBytes += read
+                            speedWindowBytes += read
 
-                        val now = System.currentTimeMillis()
-                        val elapsed = now - speedWindowStart
-                        if (elapsed >= 400L) {
-                            val instantSpeed = (speedWindowBytes * 1000L) / elapsed
-                            smoothedSpeed = if (smoothedSpeed == 0L) {
-                                instantSpeed
-                            } else {
-                                (smoothedSpeed * 3L + instantSpeed * 2L) / 5L
+                            val now = System.currentTimeMillis()
+                            val elapsed = now - speedWindowStart
+                            if (elapsed >= 400L) {
+                                val instantSpeed = (speedWindowBytes * 1000L) / elapsed
+                                smoothedSpeed = if (smoothedSpeed == 0L) {
+                                    instantSpeed
+                                } else {
+                                    (smoothedSpeed * 3L + instantSpeed * 2L) / 5L
+                                }
+                                speedWindowStart = now
+                                speedWindowBytes = 0L
                             }
-                            speedWindowStart = now
-                            speedWindowBytes = 0L
+                            if (now - lastEmit >= 120L || (totalBytes > 0 && downloadedBytes == totalBytes)) {
+                                lastEmit = now
+                                val currentSpeed = if (smoothedSpeed > 0L) {
+                                    smoothedSpeed
+                                } else if (elapsed > 0L) {
+                                    (speedWindowBytes * 1000L) / elapsed
+                                } else {
+                                    0L
+                                }
+                                val progress = if (totalBytes > 0) {
+                                    (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                } else {
+                                    -1f
+                                }
+                                onProgress(progress, downloadedBytes, totalBytes, currentSpeed)
+                            }
                         }
-                        if (now - lastEmit >= 120L || (totalBytes > 0 && downloadedBytes == totalBytes)) {
-                            lastEmit = now
-                            val currentSpeed = if (smoothedSpeed > 0L) {
-                                smoothedSpeed
-                            } else if (elapsed > 0L) {
-                                (speedWindowBytes * 1000L) / elapsed
-                            } else {
-                                0L
-                            }
-                            val progress = if (totalBytes > 0) {
-                                (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                            } else {
-                                -1f
-                            }
-                            onProgress(progress, downloadedBytes, totalBytes, currentSpeed)
-                        }
+                        output.flush()
                     }
-                    output.flush()
                 }
-            }
 
-            if (totalBytes > 0 && downloadedBytes < totalBytes) {
-                tmpFile.delete()
-                return false
-            }
-
-            if (digest != null) {
-                val actual = digest.digest().joinToString("") { "%02x".format(it) }
-                if (!actual.equals(expectedDigest.trim(), ignoreCase = true)) {
+                if (!currentCoroutineContext().isActive) {
                     tmpFile.delete()
-                    throw IllegalStateException("安装包完整性校验失败")
+                    throw CancellationException()
                 }
-            }
 
-            destFile.delete()
-            if (!tmpFile.renameTo(destFile)) {
-                tmpFile.copyTo(destFile, overwrite = true)
-                tmpFile.delete()
+                if (totalBytes > 0 && downloadedBytes < totalBytes) {
+                    tmpFile.delete()
+                    return false
+                }
+
+                if (digest != null) {
+                    val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (!actual.equals(expectedDigest.trim(), ignoreCase = true)) {
+                        tmpFile.delete()
+                        throw IllegalStateException("安装包完整性校验失败")
+                    }
+                }
+
+                if (!currentCoroutineContext().isActive) {
+                    tmpFile.delete()
+                    throw CancellationException()
+                }
+
+                destFile.delete()
+                if (!tmpFile.renameTo(destFile)) {
+                    tmpFile.copyTo(destFile, overwrite = true)
+                    tmpFile.delete()
+                }
+                return true
             }
-            return true
+        } finally {
+            activeCalls.remove(packageName, call)
         }
     }
 
@@ -841,8 +973,11 @@ object ApkDownloadManager {
         else -> null
     }
 
+    private fun safePackageSegment(packageName: String): String =
+        packageName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+
     private fun expectedApkFileName(packageName: String, versionCode: Long): String {
-        val safePkg = packageName.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val safePkg = safePackageSegment(packageName)
         return "apk-$safePkg-$versionCode.apk"
     }
 
@@ -909,7 +1044,7 @@ object ApkDownloadManager {
 
     private fun persistMetas(appContext: Context) {
         val snapshot = metas.values.toList()
-        scope.launch(Dispatchers.IO) {
+        scope.launch(ioDispatcher) {
             runCatching {
                 val target = File(appContext.filesDir, META_FILE_NAME)
                 val tmp = File(appContext.filesDir, "$META_FILE_NAME.tmp")

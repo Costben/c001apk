@@ -1,5 +1,17 @@
 package app.awavenue.c001apk.ui.app
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -21,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -89,8 +102,26 @@ import io.github.suqi8.coui.kmp.overlay.OverlayListPopup
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.overScrollVertical
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private sealed interface DownloadListStage {
+    data object Empty : DownloadListStage
+
+    data class Content(
+        val activeEntries: List<ApkDownloadEntry>,
+        val readyEntries: List<ApkDownloadEntry>,
+        val totalReadyBytes: Long,
+    ) : DownloadListStage
+}
+
+private data class DownloadMenuItem(
+    val label: String,
+    val enabled: Boolean = true,
+    val alert: Boolean = false,
+    val onClick: () -> Unit,
+)
 
 /**
  * Unified APK download and cache management screen showing live transfer progress, download speed,
@@ -126,8 +157,14 @@ fun DownloadManagerScreen() {
             val deviceApps = withContext(Dispatchers.IO) { installedApps(context) }
             installedVersions = deviceApps.associate { it.packageName to it.versionCode }
             if (changedPkg != null) {
-                installedVersions[changedPkg]?.let { ver ->
-                    ApkDownloadManager.onPackageInstalled(context, changedPkg, ver)
+                deviceApps.firstOrNull { it.packageName == changedPkg }?.let { installed ->
+                    ApkDownloadManager.onPackageInstalled(
+                        context = context,
+                        packageName = changedPkg,
+                        installedVersionCode = installed.versionCode,
+                        installedLastUpdateTime = installed.lastUpdateTime,
+                        fromInstallBroadcast = true,
+                    )
                 }
             }
         }
@@ -141,6 +178,45 @@ fun DownloadManagerScreen() {
         compareVer > 0L && (installedVersions[entry.packageName] ?: -1L) >= compareVer
     }
     val totalReadyBytes = readyEntries.sumOf { it.fileSizeBytes }
+
+    // Track cards already swept away by SwipeRevealBox so an exiting list snapshot on the last
+    // item never flashes the card back to offset 0 when SwipeRevealBox resets its state.
+    val swipedPackages = remember { mutableStateMapOf<String, Long>() }
+    var lastClearWasSwipe by remember { mutableStateOf(false) }
+    LaunchedEffect(entries) {
+        val present = entries.mapTo(HashSet()) { it.packageName }
+        for (pkg in swipedPackages.keys.toList()) {
+            if (pkg in present) {
+                swipedPackages.remove(pkg)
+            }
+        }
+        if (swipedPackages.isNotEmpty()) {
+            delay(450L)
+            val latestPresent = ApkDownloadManager.allEntries().mapTo(HashSet()) { it.packageName }
+            for (pkg in swipedPackages.keys.toList()) {
+                if (pkg !in latestPresent) {
+                    swipedPackages.remove(pkg)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(entries.isEmpty()) {
+        if (entries.isEmpty()) {
+            scrollBehavior.state.heightOffset = 0f
+            scrollBehavior.state.contentOffset = 0f
+        }
+    }
+
+    val stage: DownloadListStage = if (entries.isEmpty()) {
+        DownloadListStage.Empty
+    } else {
+        DownloadListStage.Content(
+            activeEntries = activeEntries,
+            readyEntries = readyEntries,
+            totalReadyBytes = totalReadyBytes,
+        )
+    }
 
     Scaffold(
         edgeToEdge = true,
@@ -166,41 +242,60 @@ fun DownloadManagerScreen() {
                         TopBarIconButton(onClick = rememberHapticClick { sourceSheetOpen = true }) {
                             Icon(COUIIcons.Store, contentDescription = "选择更新源")
                         }
-                        if (entries.isNotEmpty()) {
-                            Box {
-                                TopBarIconButton(onClick = rememberHapticClick { menuOpen = true }) {
-                                    Icon(COUIIcons.More, contentDescription = "菜单")
-                                }
-                                OverlayListPopup(
-                                    show = menuOpen,
-                                    alignment = PopupPositionProvider.Align.End,
-                                    onDismissRequest = { menuOpen = false },
-                                ) {
-                                    ListPopupColumn {
-                                        val items = buildList {
-                                            if (hasInstalledReady) {
-                                                add("清理已安装安装包" to {
+                        Box {
+                            TopBarIconButton(onClick = rememberHapticClick { menuOpen = true }) {
+                                Icon(COUIIcons.More, contentDescription = "菜单")
+                            }
+                            OverlayListPopup(
+                                show = menuOpen,
+                                alignment = PopupPositionProvider.Align.End,
+                                onDismissRequest = { menuOpen = false },
+                            ) {
+                                ListPopupColumn {
+                                    val items = buildList {
+                                        if (hasInstalledReady) {
+                                            add(
+                                                DownloadMenuItem("清理已安装安装包") {
+                                                    lastClearWasSwipe = false
                                                     val cleared = ApkDownloadManager.clearInstalled(context, installedVersions)
                                                     context.toast(if (cleared > 0) "已清理 $cleared 个安装包" else "没有可清理的安装包")
-                                                })
-                                            }
-                                            add("刷新列表" to { ApkDownloadManager.refreshFromDisk(context) })
-                                            add("清空全部" to { confirmClearAll = true })
-                                        }
-                                        items.forEachIndexed { index, entry ->
-                                            DropdownImpl(
-                                                item = DropdownItem(text = entry.first),
-                                                optionSize = items.size,
-                                                isSelected = false,
-                                                index = index,
-                                                groupKey = "download-manager-menu",
-                                                role = Role.Button,
-                                                onSelectedIndexChange = {
-                                                    menuOpen = false
-                                                    entry.second()
                                                 },
                                             )
                                         }
+                                        add(
+                                            DownloadMenuItem("刷新列表") {
+                                                ApkDownloadManager.refreshFromDisk(context)
+                                            },
+                                        )
+                                        add(
+                                            DownloadMenuItem(
+                                                label = "清空全部",
+                                                enabled = entries.isNotEmpty(),
+                                                alert = true,
+                                            ) {
+                                                confirmClearAll = true
+                                            },
+                                        )
+                                    }
+                                    items.forEachIndexed { index, menuItem ->
+                                        DropdownImpl(
+                                            item = DropdownItem(
+                                                text = menuItem.label,
+                                                enabled = menuItem.enabled,
+                                                alert = menuItem.alert,
+                                            ),
+                                            optionSize = items.size,
+                                            isSelected = false,
+                                            index = index,
+                                            enabled = menuItem.enabled,
+                                            groupKey = "download-manager-menu",
+                                            role = Role.Button,
+                                            onSelectedIndexChange = {
+                                                if (!menuItem.enabled) return@DropdownImpl
+                                                menuOpen = false
+                                                menuItem.onClick()
+                                            },
+                                        )
                                     }
                                 }
                             }
@@ -214,127 +309,278 @@ fun DownloadManagerScreen() {
             LocalBackdrop provides backdrop,
             LocalFeedListState provides listState,
         ) {
-            if (entries.isEmpty()) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .glassSource(backdrop)
-                        .padding(
-                            top = innerPadding.calculateTopPadding(),
-                            bottom = innerPadding.calculateBottomPadding(),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    EmptyState(
-                        title = "暂无下载任务",
-                        subtitle = "下载的应用安装包和实时进度会显示在这里",
-                    )
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .glassSource(backdrop)
-                        .overScrollVertical()
-                        .nestedScroll(scrollBehavior.nestedScrollConnection),
-                    contentPadding = PaddingValues(
-                        start = 12.dp,
-                        top = innerPadding.calculateTopPadding() + 4.dp,
-                        end = 12.dp,
-                        bottom = innerPadding.calculateBottomPadding() + 12.dp,
-                    ),
-                ) {
-                    if (activeEntries.isNotEmpty()) {
-                        item(key = "header-active") {
-                            SmallTitle(
-                                text = "进行中 · ${activeEntries.size}",
-                                insideMargin = PaddingValues(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                            )
-                        }
-                        items(activeEntries, key = { "active:${it.packageName}" }) { entry ->
-                            DownloadEntryCard(
-                                entry = entry,
-                                installedVersionCode = installedVersions[entry.packageName],
-                                modifier = Modifier.animateItem().padding(bottom = 8.dp),
-                                onOpenDetail = {
-                                    if (entry.packageName.isNotEmpty() && entry.packageName != context.packageName) {
-                                        navigator.push(Route.Apk(entry.packageName))
-                                    }
-                                },
-                                onActionClick = {
-                                    when (entry.state) {
-                                        is ApkDownloadState.Resolving,
-                                        is ApkDownloadState.Downloading,
-                                        -> {
-                                            ApkDownloadManager.cancel(entry.packageName)
-                                            context.toast("已取消下载")
-                                        }
-
-                                        is ApkDownloadState.Failed -> {
-                                            if (entry.appId > 0 || entry.directUrl.isNotEmpty() || entry.sourceLabel.isNotEmpty()) {
-                                                ApkDownloadManager.startOrToggle(
-                                                    context = context,
-                                                    repository = app.repository,
-                                                    userAgent = app.settings.deviceParams.userAgent,
-                                                    packageName = entry.packageName,
-                                                    appId = entry.appId,
-                                                    versionCode = entry.versionCode,
-                                                    appName = entry.appName,
-                                                    versionName = entry.versionName,
-                                                    logo = entry.logo,
-                                                    directUrl = entry.directUrl,
-                                                    directHeaders = entry.directHeaders,
-                                                    expectedDigest = entry.expectedDigest,
-                                                    sourceLabel = entry.sourceLabel,
-                                                )
-                                            } else {
-                                                navigator.push(Route.Apk(entry.packageName))
-                                            }
-                                        }
-
-                                        is ApkDownloadState.ReadyToInstall -> {
-                                            ApkDownloadManager.install(context, entry)
-                                        }
-
-                                        ApkDownloadState.Idle -> Unit
-                                    }
-                                },
-                                onDelete = { ApkDownloadManager.remove(context, entry.packageName) },
-                            )
-                        }
-                    }
-
-                    if (readyEntries.isNotEmpty()) {
-                        item(key = "header-ready") {
-                            val sizeSummary = if (totalReadyBytes > 0L) {
-                                " · ${InAppUpdater.formatBytes(totalReadyBytes)}"
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .glassSource(backdrop),
+            ) {
+                AnimatedContent(
+                    targetState = stage,
+                    modifier = Modifier.fillMaxSize(),
+                    contentKey = { it is DownloadListStage.Empty },
+                    transitionSpec = {
+                        if (targetState is DownloadListStage.Empty) {
+                            if (lastClearWasSwipe) {
+                                // SwipeRevealBox already swept the last card off-screen; bring EmptyState
+                                // in smoothly right after without fading a ghosted card back in.
+                                val enter = fadeIn(
+                                    animationSpec = tween(
+                                        durationMillis = 240,
+                                        delayMillis = 40,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                ) + scaleIn(
+                                    initialScale = 0.94f,
+                                    animationSpec = tween(
+                                        durationMillis = 260,
+                                        delayMillis = 40,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                ) + slideInVertically(
+                                    animationSpec = tween(
+                                        durationMillis = 260,
+                                        delayMillis = 40,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                ) { it / 24 }
+                                val exit = fadeOut(
+                                    animationSpec = tween(
+                                        durationMillis = 100,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                )
+                                enter togetherWith exit
                             } else {
-                                ""
+                                // Bulk clear: let the cards/headers fade & settle away before bringing in EmptyState.
+                                val enter = fadeIn(
+                                    animationSpec = tween(
+                                        durationMillis = 260,
+                                        delayMillis = 130,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                ) + scaleIn(
+                                    initialScale = 0.93f,
+                                    animationSpec = tween(
+                                        durationMillis = 300,
+                                        delayMillis = 130,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                ) + slideInVertically(
+                                    animationSpec = tween(
+                                        durationMillis = 300,
+                                        delayMillis = 130,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                ) { it / 20 }
+                                val exit = fadeOut(
+                                    animationSpec = tween(
+                                        durationMillis = 180,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                ) + scaleOut(
+                                    targetScale = 0.96f,
+                                    animationSpec = tween(
+                                        durationMillis = 180,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                )
+                                enter togetherWith exit
                             }
-                            SmallTitle(
-                                text = "已下载 · ${readyEntries.size}$sizeSummary",
-                                insideMargin = PaddingValues(
-                                    start = 8.dp,
-                                    end = 8.dp,
-                                    top = if (activeEntries.isNotEmpty()) 10.dp else 6.dp,
-                                    bottom = 6.dp,
+                        } else {
+                            val enter = fadeIn(
+                                animationSpec = tween(
+                                    durationMillis = 220,
+                                    delayMillis = 70,
+                                    easing = FastOutSlowInEasing,
+                                ),
+                            ) + slideInVertically(
+                                animationSpec = tween(
+                                    durationMillis = 240,
+                                    delayMillis = 70,
+                                    easing = FastOutSlowInEasing,
+                                ),
+                            ) { it / 28 }
+                            val exit = fadeOut(
+                                animationSpec = tween(
+                                    durationMillis = 150,
+                                    easing = FastOutSlowInEasing,
+                                ),
+                            ) + scaleOut(
+                                targetScale = 0.96f,
+                                animationSpec = tween(
+                                    durationMillis = 150,
+                                    easing = FastOutSlowInEasing,
                                 ),
                             )
+                            enter togetherWith exit
+                        }.using(SizeTransform(clip = false))
+                    },
+                    label = "downloadManagerContent",
+                ) { currentStage ->
+                    when (currentStage) {
+                        DownloadListStage.Empty -> {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .padding(
+                                        top = innerPadding.calculateTopPadding(),
+                                        bottom = innerPadding.calculateBottomPadding(),
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                EmptyState(
+                                    title = "暂无下载任务",
+                                    subtitle = "下载的应用安装包和实时进度会显示在这里",
+                                )
+                            }
                         }
-                        items(readyEntries, key = { "ready:${it.packageName}" }) { entry ->
-                            DownloadEntryCard(
-                                entry = entry,
-                                installedVersionCode = installedVersions[entry.packageName],
-                                modifier = Modifier.animateItem().padding(bottom = 8.dp),
-                                onOpenDetail = {
-                                    if (entry.packageName.isNotEmpty() && entry.packageName != context.packageName) {
-                                        navigator.push(Route.Apk(entry.packageName))
-                                    }
-                                },
-                                onActionClick = { ApkDownloadManager.install(context, entry) },
-                                onDelete = { ApkDownloadManager.remove(context, entry.packageName) },
+
+                        is DownloadListStage.Content -> {
+                            val visibleActive = currentStage.activeEntries.filterNot { it.packageName in swipedPackages }
+                            val visibleReady = currentStage.readyEntries.filterNot { it.packageName in swipedPackages }
+                            val itemPlacementSpec = spring<androidx.compose.ui.unit.IntOffset>(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
                             )
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .overScrollVertical()
+                                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                                contentPadding = PaddingValues(
+                                    start = 12.dp,
+                                    top = innerPadding.calculateTopPadding() + 4.dp,
+                                    end = 12.dp,
+                                    bottom = innerPadding.calculateBottomPadding() + 12.dp,
+                                ),
+                            ) {
+                                if (visibleActive.isNotEmpty()) {
+                                    item(key = "header-active") {
+                                        SmallTitle(
+                                            text = "进行中 · ${visibleActive.size}",
+                                            modifier = Modifier.animateItem(
+                                                fadeInSpec = tween(220),
+                                                fadeOutSpec = null,
+                                                placementSpec = itemPlacementSpec,
+                                            ),
+                                            insideMargin = PaddingValues(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                        )
+                                    }
+                                    items(visibleActive, key = { "active:${it.packageName}" }) { entry ->
+                                        DownloadEntryCard(
+                                            entry = entry,
+                                            installedVersionCode = installedVersions[entry.packageName],
+                                            modifier = Modifier
+                                                .animateItem(
+                                                    fadeInSpec = tween(220),
+                                                    // SwipeRevealBox already swept the card off-screen before calling onDelete,
+                                                    // then resets offset to 0; disabling fadeOut prevents snapping back into view.
+                                                    fadeOutSpec = null,
+                                                    placementSpec = itemPlacementSpec,
+                                                )
+                                                .padding(bottom = 8.dp),
+                                            onOpenDetail = {
+                                                if (entry.packageName.isNotEmpty() && entry.packageName != context.packageName) {
+                                                    navigator.push(Route.Apk(entry.packageName))
+                                                }
+                                            },
+                                            onActionClick = {
+                                                when (entry.state) {
+                                                    is ApkDownloadState.Resolving,
+                                                    is ApkDownloadState.Downloading,
+                                                    -> {
+                                                        lastClearWasSwipe = false
+                                                        ApkDownloadManager.cancel(entry.packageName)
+                                                        context.toast("已取消下载")
+                                                    }
+
+                                                    is ApkDownloadState.Failed -> {
+                                                        if (entry.appId > 0 || entry.directUrl.isNotEmpty() || entry.sourceLabel.isNotEmpty()) {
+                                                            ApkDownloadManager.startOrToggle(
+                                                                context = context,
+                                                                repository = app.repository,
+                                                                userAgent = app.settings.deviceParams.userAgent,
+                                                                packageName = entry.packageName,
+                                                                appId = entry.appId,
+                                                                versionCode = entry.versionCode,
+                                                                appName = entry.appName,
+                                                                versionName = entry.versionName,
+                                                                logo = entry.logo,
+                                                                directUrl = entry.directUrl,
+                                                                directHeaders = entry.directHeaders,
+                                                                expectedDigest = entry.expectedDigest,
+                                                                sourceLabel = entry.sourceLabel,
+                                                            )
+                                                        } else {
+                                                            navigator.push(Route.Apk(entry.packageName))
+                                                        }
+                                                    }
+
+                                                    is ApkDownloadState.ReadyToInstall -> {
+                                                        ApkDownloadManager.install(context, entry)
+                                                    }
+
+                                                    ApkDownloadState.Idle -> Unit
+                                                }
+                                            },
+                                            onDelete = {
+                                                lastClearWasSwipe = true
+                                                swipedPackages[entry.packageName] = System.currentTimeMillis()
+                                                ApkDownloadManager.remove(context, entry.packageName)
+                                            },
+                                        )
+                                    }
+                                }
+
+                                if (visibleReady.isNotEmpty()) {
+                                    item(key = "header-ready") {
+                                        val sizeSummary = if (currentStage.totalReadyBytes > 0L) {
+                                            " · ${InAppUpdater.formatBytes(currentStage.totalReadyBytes)}"
+                                        } else {
+                                            ""
+                                        }
+                                        SmallTitle(
+                                            text = "已下载 · ${visibleReady.size}$sizeSummary",
+                                            modifier = Modifier.animateItem(
+                                                fadeInSpec = tween(220),
+                                                fadeOutSpec = null,
+                                                placementSpec = itemPlacementSpec,
+                                            ),
+                                            insideMargin = PaddingValues(
+                                                start = 8.dp,
+                                                end = 8.dp,
+                                                top = if (visibleActive.isNotEmpty()) 10.dp else 6.dp,
+                                                bottom = 6.dp,
+                                            ),
+                                        )
+                                    }
+                                    items(visibleReady, key = { "ready:${it.packageName}" }) { entry ->
+                                        DownloadEntryCard(
+                                            entry = entry,
+                                            installedVersionCode = installedVersions[entry.packageName],
+                                            modifier = Modifier
+                                                .animateItem(
+                                                    fadeInSpec = tween(220),
+                                                    fadeOutSpec = null,
+                                                    placementSpec = itemPlacementSpec,
+                                                )
+                                                .padding(bottom = 8.dp),
+                                            onOpenDetail = {
+                                                if (entry.packageName.isNotEmpty() && entry.packageName != context.packageName) {
+                                                    navigator.push(Route.Apk(entry.packageName))
+                                                }
+                                            },
+                                            onActionClick = { ApkDownloadManager.install(context, entry) },
+                                            onDelete = {
+                                                lastClearWasSwipe = true
+                                                swipedPackages[entry.packageName] = System.currentTimeMillis()
+                                                ApkDownloadManager.remove(context, entry.packageName)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -363,22 +609,21 @@ fun DownloadManagerScreen() {
         )
     }
 
-    if (confirmClearAll) {
-        OverlayAlertDialog(
-            buttonColors = appDialogButtonColors(),
-            show = true,
-            title = "确定清空全部下载与安装包？",
-            summary = "正在进行的下载会被取消，已缓存的 APK 安装包也会被删除。",
-            confirmText = "清空",
-            cancelText = "取消",
-            onConfirm = {
-                confirmClearAll = false
-                ApkDownloadManager.clearAll(context)
-                context.toast("已清空下载记录与安装包")
-            },
-            onCancel = { confirmClearAll = false },
-        )
-    }
+    OverlayAlertDialog(
+        buttonColors = appDialogButtonColors(),
+        show = confirmClearAll,
+        title = "确定清空全部下载与安装包？",
+        summary = "正在进行的下载会被取消，已缓存的 APK 安装包也会被删除。",
+        confirmText = "清空",
+        cancelText = "取消",
+        onConfirm = {
+            lastClearWasSwipe = false
+            confirmClearAll = false
+            ApkDownloadManager.clearAll(context)
+            context.toast("已清空下载记录与安装包")
+        },
+        onCancel = { confirmClearAll = false },
+    )
 }
 
 @OptIn(ExperimentalCOUIApi::class)

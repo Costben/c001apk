@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -81,6 +82,7 @@ import app.awavenue.c001apk.ui.common.rememberSquircleShape
 import app.awavenue.c001apk.ui.common.toImageBitmap
 import app.awavenue.c001apk.ui.common.toast
 import app.awavenue.c001apk.ui.nav.LocalNavigator
+import app.awavenue.c001apk.ui.nav.rememberPageScrollBehavior
 import app.awavenue.c001apk.ui.text.buildLinkedReleaseText
 import app.awavenue.c001apk.ui.nav.Route
 import io.github.suqi8.coui.kmp.basic.BasicComponent
@@ -137,6 +139,7 @@ fun AppUpdateScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val backdrop = rememberGlassBackdrop()
+    val scrollBehavior = rememberPageScrollBehavior("app-update")
 
     var installed by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
     var mergedUpdates by remember { mutableStateOf<List<MergedAppUpdateItem>?>(null) }
@@ -166,11 +169,23 @@ fun AppUpdateScreen() {
             val byPkg = deviceApps.associateBy { it.packageName }
             if (changedPkg != null) {
                 byPkg[changedPkg]?.let {
-                    ApkDownloadManager.onPackageInstalled(context, changedPkg, it.versionCode)
+                    ApkDownloadManager.onPackageInstalled(
+                        context = context,
+                        packageName = changedPkg,
+                        installedVersionCode = it.versionCode,
+                        installedLastUpdateTime = it.lastUpdateTime,
+                        fromInstallBroadcast = true,
+                    )
                 }
             } else {
                 deviceApps.forEach {
-                    ApkDownloadManager.onPackageInstalled(context, it.packageName, it.versionCode)
+                    ApkDownloadManager.onPackageInstalled(
+                        context = context,
+                        packageName = it.packageName,
+                        installedVersionCode = it.versionCode,
+                        installedLastUpdateTime = it.lastUpdateTime,
+                        fromInstallBroadcast = false,
+                    )
                 }
             }
             val current = mergedUpdates ?: return@launch
@@ -306,6 +321,7 @@ fun AppUpdateScreen() {
                 SmallTopAppBar(
                     title = "更新${total?.let { "：$it" } ?: ""}",
                     gradientGlass = true,
+                    scrollBehavior = scrollBehavior,
                     navigationIcon = {
                         TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
                             Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
@@ -422,7 +438,10 @@ fun AppUpdateScreen() {
                     BindScrollToTop(listState)
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize().overScrollVertical(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .overScrollVertical()
+                            .nestedScroll(scrollBehavior.nestedScrollConnection),
                         contentPadding = PaddingValues(
                             start = 10.dp,
                             top = innerPadding.calculateTopPadding() + 10.dp,
