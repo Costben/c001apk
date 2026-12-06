@@ -121,6 +121,7 @@ import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.InfiniteProgressIndicator
 import io.github.suqi8.coui.kmp.basic.LocalToolbarBackdropBlurFraction
 import io.github.suqi8.coui.kmp.basic.PopupPositionProvider
+import io.github.suqi8.coui.kmp.basic.ProvideAppBarMaterialRecorder
 import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.basic.ScrollBehavior
 import io.github.suqi8.coui.kmp.basic.ScrollToTopPage
@@ -134,8 +135,8 @@ import io.github.suqi8.coui.kmp.basic.TwoRowTopAppBarDefaults
 import io.github.suqi8.coui.kmp.basic.scrollToTopOnTap
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.blur.isBlurEnabled
-import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
+import io.github.suqi8.coui.kmp.blur.rememberLayeredBackdrop
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.basic.Check
 import io.github.suqi8.coui.kmp.icon.extended.Add
@@ -543,13 +544,13 @@ private fun TopicPage(tag: String?, id: String?) {
                 // The material is recorded into a layer of its own while the rows draw above it, so
                 // the search's chips and field sample the frosted sheet instead of the flat panel
                 // underneath — the same split 首页's bar makes.
-                val barMaterialBackdrop = if (backdrop != null) {
-                    rememberLayerBackdrop(upstream = backdrop) {
-                        if (materialScrollFraction() < 0.999f) {
-                            drawRect(barContainerColor)
-                        }
-                        drawContent()
-                    }
+                val barMaterialLayer = if (backdrop != null) {
+                    rememberLayerBackdrop(upstream = backdrop)
+                } else {
+                    null
+                }
+                val barMaterialBackdrop = if (backdrop != null && barMaterialLayer != null) {
+                    rememberLayeredBackdrop(parent = backdrop, overlay = barMaterialLayer)
                 } else {
                     null
                 }
@@ -568,35 +569,27 @@ private fun TopicPage(tag: String?, id: String?) {
                             }
                         },
                     content = {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(
-                                    if (barMaterialBackdrop != null) {
-                                        Modifier.layerBackdrop(barMaterialBackdrop)
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .then(if (blurEnabled) Modifier.padding(bottom = materialExtra) else Modifier),
-                            ) {
-                                AppBarBlurOverlay(
-                                    modifier = Modifier.fillMaxSize(),
-                                    containerColor = barContainerColor,
-                                    backdrop = backdrop,
-                                    // The ColorOS gradient shape fades to nothing across the whole bar,
-                                    // which leaves the row below the search field sharp and untinted.
-                                    // COUI's own material keeps the bar's body blurred and tints the
-                                    // band under it instead.
-                                    platformRenderer = false,
-                                    scrollFraction = materialScrollFraction,
-                                    extraHeight = activeExtra,
+                        ProvideAppBarMaterialRecorder(barMaterialLayer) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(if (blurEnabled) Modifier.padding(bottom = materialExtra) else Modifier),
                                 ) {
-                                    Spacer(Modifier.fillMaxSize())
+                                    AppBarBlurOverlay(
+                                        modifier = Modifier.fillMaxSize(),
+                                        containerColor = barContainerColor,
+                                        backdrop = backdrop,
+                                        // The ColorOS gradient shape fades to nothing across the whole bar,
+                                        // which leaves the row below the search field sharp and untinted.
+                                        // COUI's own material keeps the bar's body blurred and tints the
+                                        // band under it instead.
+                                        platformRenderer = false,
+                                        scrollFraction = materialScrollFraction,
+                                        extraHeight = activeExtra,
+                                    ) {
+                                        Spacer(Modifier.fillMaxSize())
+                                    }
                                 }
                             }
                         }
@@ -614,13 +607,8 @@ private fun TopicPage(tag: String?, id: String?) {
                                     Box(Modifier.fillMaxWidth()) {
                                         InPlaceSearchBar(
                                             state = search,
-                                            // While the results are on screen the bar's own material
-                                            // covers them, so the field frosts that sheet.
-                                            backdrop = if (resultsShown) {
-                                                barMaterialBackdrop ?: backdrop
-                                            } else {
-                                                backdrop
-                                            },
+                                            // 始终采样已录制好的顶栏成品层，避免按钮与搜索胶囊绕过顶栏渐进模糊。
+                                            backdrop = barMaterialBackdrop ?: backdrop,
                                             // A blocked page, or one with nothing to list, has
                                             // nothing to search: the key goes, the title stays.
                                             showSearchButton = !isBlocked && tabList.isNotEmpty(),
@@ -802,7 +790,7 @@ private fun TopicPage(tag: String?, id: String?) {
                                                             modifier = Modifier.fillMaxWidth(),
                                                             minWidth = 44.dp,
                                                             segmentPadding = 8.dp,
-                                                            backdrop = backdrop,
+                                                            backdrop = barMaterialBackdrop ?: backdrop,
                                                         )
                                                     }
                                                 }

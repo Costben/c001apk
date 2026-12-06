@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
@@ -34,10 +35,13 @@ import androidx.compose.ui.unit.dp
 import app.awavenue.c001apk.network.Api
 import app.awavenue.c001apk.network.ApiFailure
 import app.awavenue.c001apk.ui.LocalApp
+import app.awavenue.c001apk.ui.common.glassSource
+import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
 import app.awavenue.c001apk.ui.common.toast
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.LocalRouteTransition
 import app.awavenue.c001apk.ui.nav.Route
+import app.awavenue.c001apk.ui.nav.rememberPageScrollBehavior
 import app.awavenue.c001apk.ui.nav.rememberPageScrollState
 import io.github.suqi8.coui.kmp.basic.Icon
 import app.awavenue.c001apk.ui.common.TopBarIconButton
@@ -48,11 +52,14 @@ import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextButton
 import io.github.suqi8.coui.kmp.basic.TextField
+import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronBackward
 import io.github.suqi8.coui.kmp.icon.extended.Hide
 import io.github.suqi8.coui.kmp.icon.extended.Show
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.utils.overScrollVertical
+import androidx.compose.runtime.CompositionLocalProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -156,32 +163,45 @@ fun LoginScreen(onDone: () -> Unit) {
         }
     }
 
+    val backdrop = rememberGlassBackdrop()
+    val scrollBehavior = rememberPageScrollBehavior("login")
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
-            SmallTopAppBar(
-                title = "登录",
-                gradientGlass = true,
-                navigationIcon = {
-                    TopBarIconButton(onClick = { navigator.pop() }) {
-                        Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
-                    }
-                },
-                actions = {
-                    TextButton(
-                        text = "网页登录",
-                        onClick = { navigator.push(Route.Web(Api.LOGIN_PAGE, isLogin = true)) },
-                    )
-                },
-            )
+            CompositionLocalProvider(LocalBackdrop provides backdrop) {
+                SmallTopAppBar(
+                    title = "登录",
+                    gradientGlass = true,
+                    scrollBehavior = scrollBehavior,
+                    navigationIcon = {
+                        TopBarIconButton(onClick = { navigator.pop() }) {
+                            Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                        }
+                    },
+                    actions = {
+                        TextButton(
+                            text = "网页登录",
+                            onClick = { navigator.push(Route.Web(Api.LOGIN_PAGE, isLogin = true)) },
+                        )
+                    },
+                )
+            }
         },
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .glassSource(backdrop)
+                .overScrollVertical()
+                .nestedScroll(scrollBehavior.nestedScrollConnection)
                 .verticalScroll(rememberPageScrollState("login"))
-                .padding(20.dp),
+                .padding(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = padding.calculateTopPadding() + 20.dp,
+                    bottom = padding.calculateBottomPadding() + 20.dp,
+                ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(

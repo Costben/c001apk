@@ -84,6 +84,7 @@ import io.github.suqi8.coui.kmp.icon.extended.Favorites
 import io.github.suqi8.coui.kmp.icon.extended.Info
 import io.github.suqi8.coui.kmp.icon.extended.Stopwatch
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.utils.overScrollVertical
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
@@ -100,6 +101,7 @@ fun EventScreen(id: String) {
     var failure by remember(id) { mutableStateOf<String?>(null) }
     var attempts by remember(id) { mutableIntStateOf(0) }
     val backdrop = rememberGlassBackdrop()
+    val scrollBehavior = rememberPageScrollBehavior("event-$id")
 
     LaunchedEffect(id, attempts) {
         event = null
@@ -121,6 +123,7 @@ fun EventScreen(id: String) {
                 SmallTopAppBar(
                     title = "活动详情",
                     gradientGlass = true,
+                    scrollBehavior = scrollBehavior,
                     navigationIcon = {
                         TopBarIconButton(onClick = { navigator.pop() }) {
                             Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
@@ -131,15 +134,17 @@ fun EventScreen(id: String) {
         },
     ) { innerPadding ->
         CompositionLocalProvider(LocalBackdrop provides backdrop) {
-            val modifier = Modifier.fillMaxSize().glassSource(backdrop).padding(innerPadding)
+            val modifier = Modifier.fillMaxSize().glassSource(backdrop)
             when {
                 loaded != null -> EventContent(
                     event = loaded,
                     modifier = modifier,
+                    innerPadding = innerPadding,
+                    scrollBehavior = scrollBehavior,
                     onOpenUser = { navigator.push(Route.User(it)) },
                 )
 
-                failure != null -> Box(modifier, contentAlignment = Alignment.Center) {
+                failure != null -> Box(modifier.padding(innerPadding), contentAlignment = Alignment.Center) {
                     EmptyState(
                         title = "加载失败",
                         subtitle = failure,
@@ -157,7 +162,13 @@ fun EventScreen(id: String) {
 }
 
 @Composable
-private fun EventContent(event: Entity, modifier: Modifier, onOpenUser: (String) -> Unit) {
+private fun EventContent(
+    event: Entity,
+    modifier: Modifier,
+    innerPadding: PaddingValues,
+    scrollBehavior: ScrollBehavior,
+    onOpenUser: (String) -> Unit,
+) {
     val tabs = remember(event) { event.list("tabList") }
     val titles = remember(tabs) {
         if (tabs.isEmpty()) emptyList() else listOf("详情") + tabs.map { it.string("title").ifEmpty { "内容" } }
@@ -167,9 +178,12 @@ private fun EventContent(event: Entity, modifier: Modifier, onOpenUser: (String)
     ) { titles.size.coerceAtLeast(1) }
     rememberPageMemoryRecorder("event", pagerState.currentPage)
     val scope = rememberCoroutineScope()
-    val scrollBehavior = rememberPageScrollBehavior("event")
 
-    Column(modifier) {
+    Column(
+        modifier.then(
+            if (titles.isNotEmpty()) Modifier.padding(top = innerPadding.calculateTopPadding()) else Modifier,
+        ),
+    ) {
         if (titles.isNotEmpty()) {
             CappedChromeFontDensity {
                 TabRowWithContour(
@@ -187,7 +201,10 @@ private fun EventContent(event: Entity, modifier: Modifier, onOpenUser: (String)
             beyondViewportPageCount = 1,
         ) { page ->
             ScrollToTopPage(active = page == pagerState.settledPage) {
-                val contentPadding = PaddingValues(top = 12.dp, bottom = 16.dp)
+                val contentPadding = PaddingValues(
+                    top = (if (titles.isEmpty()) innerPadding.calculateTopPadding() else 0.dp) + 12.dp,
+                    bottom = innerPadding.calculateBottomPadding() + 16.dp,
+                )
                 if (page == 0) {
                     EventHeaderPage(
                         event = event,
@@ -227,7 +244,7 @@ private fun EventHeaderPage(
 
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier.fillMaxSize().overScrollVertical().nestedScroll(scrollBehavior.nestedScrollConnection),
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

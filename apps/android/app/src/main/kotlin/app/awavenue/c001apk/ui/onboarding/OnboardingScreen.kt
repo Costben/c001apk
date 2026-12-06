@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,13 +31,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.awavenue.c001apk.data.DigitalUnion
 import app.awavenue.c001apk.data.OfficialDeviceIdentity
 import app.awavenue.c001apk.ui.LocalApp
+import app.awavenue.c001apk.ui.common.glassSource
+import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
 import app.awavenue.c001apk.ui.common.toast
+import app.awavenue.c001apk.ui.nav.rememberPageScrollBehavior
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.LoadingButton
 import io.github.suqi8.coui.kmp.basic.Scaffold
@@ -44,7 +49,9 @@ import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextButton
 import io.github.suqi8.coui.kmp.basic.TextField
+import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.utils.overScrollVertical
 import kotlinx.coroutines.launch
 
 /** The package and page the official client exposes its device identifiers on. */
@@ -110,6 +117,9 @@ fun OnboardingScreen(onClose: () -> Unit) {
 
     BackHandler { onClose() }
 
+    val backdrop = rememberGlassBackdrop()
+    val scrollBehavior = rememberPageScrollBehavior("onboarding")
+
     Box(Modifier.fillMaxSize()) {
         // A tap that lands on no control must not reach the page underneath the guide.
         Box(
@@ -120,22 +130,31 @@ fun OnboardingScreen(onClose: () -> Unit) {
         )
         Scaffold(
             topBar = {
-                SmallTopAppBar(
-                    title = "使用教程",
-                    gradientGlass = true,
-                    actions = {
-                        TextButton(text = "跳过", onClick = onClose)
-                    },
-                )
+                CompositionLocalProvider(LocalBackdrop provides backdrop) {
+                    SmallTopAppBar(
+                        title = "使用教程",
+                        gradientGlass = true,
+                        scrollBehavior = scrollBehavior,
+                        actions = {
+                            TextButton(text = "跳过", onClick = onClose)
+                        },
+                    )
+                }
             },
         ) { padding ->
             Column(
                 Modifier
                     .fillMaxSize()
-                    .padding(padding)
+                    .glassSource(backdrop)
+                    .overScrollVertical()
+                    .nestedScroll(scrollBehavior.nestedScrollConnection)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 8.dp, bottom = 24.dp),
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = padding.calculateTopPadding() + 8.dp,
+                        bottom = padding.calculateBottomPadding() + 24.dp,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text("欢迎使用 c001apk", style = COUITheme.textStyles.title1)

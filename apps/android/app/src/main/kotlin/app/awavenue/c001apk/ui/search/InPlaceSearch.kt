@@ -64,6 +64,7 @@ import app.awavenue.c001apk.ui.theme.ChromeDensity
 import io.github.suqi8.coui.kmp.basic.BindTopAppBarScrollReset
 import io.github.suqi8.coui.kmp.basic.COUIScrollBehavior
 import io.github.suqi8.coui.kmp.basic.LocalEdgeToEdge
+import io.github.suqi8.coui.kmp.basic.ProvideAppBarMaterialRecorder
 import io.github.suqi8.coui.kmp.basic.ScrollBehavior
 import io.github.suqi8.coui.kmp.basic.TopAppBarSearchBar
 import io.github.suqi8.coui.kmp.basic.TopAppBarState
@@ -74,6 +75,7 @@ import io.github.suqi8.coui.kmp.blur.Backdrop
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
+import io.github.suqi8.coui.kmp.blur.rememberLayeredBackdrop
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /**
@@ -241,7 +243,7 @@ internal fun rememberInPlaceSearchState(
 @Composable
 internal fun InPlaceSearchBar(
     state: InPlaceSearchState,
-    backdrop: LayerBackdrop?,
+    backdrop: Backdrop?,
     modifier: Modifier = Modifier,
     extraActions: (@Composable RowScope.() -> Unit)? = null,
     showSearchButton: Boolean = true,
@@ -426,9 +428,11 @@ internal fun InPlaceSearchPanel(
                                 TwoRowTopAppBarDefaults.SecondRowBottom
                             ).coerceAtLeast(0.dp)
                         val materialHeight = historyTop + topChromeHeight + TwoRowTopAppBarDefaults.ExtraHeight
-                        val chromeBackdrop = rememberLayerBackdrop(upstream = resultsBackdrop) {
-                            drawContent()
-                        }
+                        val chromeLayer = rememberLayerBackdrop(upstream = resultsBackdrop)
+                        val chromeBackdrop = rememberLayeredBackdrop(
+                            parent = resultsBackdrop,
+                            overlay = chromeLayer,
+                        )
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -436,21 +440,19 @@ internal fun InPlaceSearchPanel(
                             contentAlignment = Alignment.TopCenter,
                         ) {
                             CompositionLocalProvider(LocalEdgeToEdge provides true) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .layerBackdrop(chromeBackdrop),
-                                ) {
-                                    TwoRowTopAppBar(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        secondRow = { Spacer(Modifier.fillMaxWidth().height(secondRowHeight)) },
-                                        firstRowHeight = firstRowHeight,
-                                        secondRowHeight = secondRowHeight,
-                                        containerColor = surface,
-                                        backdrop = resultsBackdrop,
-                                        platformRenderer = false,
-                                    ) {
-                                        Spacer(Modifier.fillMaxWidth().height(firstRowHeight))
+                                ProvideAppBarMaterialRecorder(chromeLayer) {
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        TwoRowTopAppBar(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            secondRow = { Spacer(Modifier.fillMaxWidth().height(secondRowHeight)) },
+                                            firstRowHeight = firstRowHeight,
+                                            secondRowHeight = secondRowHeight,
+                                            containerColor = surface,
+                                            backdrop = resultsBackdrop,
+                                            platformRenderer = false,
+                                        ) {
+                                            Spacer(Modifier.fillMaxWidth().height(firstRowHeight))
+                                        }
                                     }
                                 }
                             }

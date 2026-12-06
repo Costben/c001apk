@@ -317,6 +317,7 @@ fun UserScreen(uid: String) {
                         )
                     },
                     containerColor = COUITheme.colorScheme.surface,
+                    platformRenderer = false,
                     scrollFraction = scrollAlpha,
                 ) {
                     SmallTopAppBar(

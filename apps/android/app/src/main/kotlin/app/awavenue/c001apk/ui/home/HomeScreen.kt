@@ -84,6 +84,7 @@ import app.awavenue.c001apk.ui.theme.ChromeDensity
 import io.github.suqi8.coui.kmp.basic.AppBarBlurOverlay
 import io.github.suqi8.coui.kmp.basic.AppBarBlurOverlayDefaults
 import io.github.suqi8.coui.kmp.basic.LocalToolbarBackdropBlurFraction
+import io.github.suqi8.coui.kmp.basic.ProvideAppBarMaterialRecorder
 import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.basic.ScrollToTopPage
 import io.github.suqi8.coui.kmp.basic.TabRowDefaults
@@ -94,8 +95,8 @@ import io.github.suqi8.coui.kmp.basic.rememberTopAppBarState
 import io.github.suqi8.coui.kmp.basic.scrollToTopOnTap
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.blur.isBlurEnabled
-import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
+import io.github.suqi8.coui.kmp.blur.rememberLayeredBackdrop
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -318,13 +319,13 @@ fun HomeScreen(
         edgeToEdge = true,
         topBar = {
             val barContainerColor = COUITheme.colorScheme.surface
-            val barMaterialBackdrop = if (backdrop != null) {
-                rememberLayerBackdrop(upstream = backdrop) {
-                    if (materialScrollFraction() < 0.999f) {
-                        drawRect(barContainerColor)
-                    }
-                    drawContent()
-                }
+            val barMaterialLayer = if (backdrop != null) {
+                rememberLayerBackdrop(upstream = backdrop)
+            } else {
+                null
+            }
+            val barMaterialBackdrop = if (backdrop != null && barMaterialLayer != null) {
+                rememberLayeredBackdrop(parent = backdrop, overlay = barMaterialLayer)
             } else {
                 null
             }
@@ -350,45 +351,37 @@ fun HomeScreen(
                         appBarBounds.report(barSlot, it.positionInRoot().y + it.size.height)
                     },
                 content = {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (barMaterialBackdrop != null) {
-                                    Modifier.layerBackdrop(barMaterialBackdrop)
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                    ) {
-                        if (resultsShown) {
-                            TwoRowTopAppBar(
-                                modifier = Modifier.fillMaxWidth(),
-                                secondRow = { Spacer(Modifier.fillMaxWidth().height(35.dp)) },
-                                firstRowHeight = TOP_BAR_ROW_HEIGHT,
-                                secondRowHeight = 35.dp,
-                                containerColor = barContainerColor,
-                                backdrop = backdrop,
-                                scrollFraction = materialScrollFraction,
-                                platformRenderer = false,
-                            ) {
-                                Spacer(Modifier.fillMaxWidth().height(TOP_BAR_ROW_HEIGHT))
-                            }
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .then(if (blurEnabled) Modifier.padding(bottom = materialExtra) else Modifier),
-                            ) {
-                                AppBarBlurOverlay(
-                                    modifier = Modifier.fillMaxSize(),
+                    ProvideAppBarMaterialRecorder(barMaterialLayer) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            if (resultsShown) {
+                                TwoRowTopAppBar(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    secondRow = { Spacer(Modifier.fillMaxWidth().height(35.dp)) },
+                                    firstRowHeight = TOP_BAR_ROW_HEIGHT,
+                                    secondRowHeight = 35.dp,
                                     containerColor = barContainerColor,
                                     backdrop = backdrop,
-                                    extraHeight = materialExtra,
-                                    platformRenderer = false,
                                     scrollFraction = materialScrollFraction,
+                                    platformRenderer = false,
                                 ) {
-                                    Spacer(Modifier.fillMaxSize())
+                                    Spacer(Modifier.fillMaxWidth().height(TOP_BAR_ROW_HEIGHT))
+                                }
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(if (blurEnabled) Modifier.padding(bottom = materialExtra) else Modifier),
+                                ) {
+                                    AppBarBlurOverlay(
+                                        modifier = Modifier.fillMaxSize(),
+                                        containerColor = barContainerColor,
+                                        backdrop = backdrop,
+                                        extraHeight = materialExtra,
+                                        platformRenderer = false,
+                                        scrollFraction = materialScrollFraction,
+                                    ) {
+                                        Spacer(Modifier.fillMaxSize())
+                                    }
                                 }
                             }
                         }
@@ -444,7 +437,7 @@ fun HomeScreen(
                                         // gradient = embedded, so it rides on the material drawn above.
                                         InPlaceSearchBar(
                                             state = search,
-                                            backdrop = if (resultsShown) (barMaterialBackdrop ?: backdrop) else backdrop,
+                                            backdrop = barMaterialBackdrop ?: backdrop,
                                             extraActions = { NotificationBell() },
                                         )
                                         // The library's Android 14+ bar draws its title from a string and
@@ -518,7 +511,7 @@ fun HomeScreen(
                                             // both instead of the capsule growing.
                                             minWidth = 44.dp,
                                             segmentPadding = 8.dp,
-                                            backdrop = backdrop,
+                                            backdrop = barMaterialBackdrop ?: backdrop,
                                         )
                                     }
                                 }
