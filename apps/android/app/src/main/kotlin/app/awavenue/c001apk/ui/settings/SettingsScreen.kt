@@ -133,7 +133,7 @@ fun SettingsScreen() {
                     onClick = rememberHapticClick { navigator.push(Route.SettingsInteraction) },
                 )
                 ArrowPreference(
-                    title = "应用更新",
+                    title = "更新",
                     startAction = {
                         SettingsSemanticIcon(COUIIcons.DualTone.AppUpdate, COUISemanticIconTint.Neutral)
                     },

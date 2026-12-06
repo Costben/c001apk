@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.awavenue.c001apk.BuildConfig
 import app.awavenue.c001apk.data.InAppUpdater
 import app.awavenue.c001apk.data.UpdateResult
 import app.awavenue.c001apk.platform.ApkDownloadManager
@@ -74,41 +75,16 @@ fun SettingsUpdateScreen() {
         cacheSize = runCatching { cacheBytes(context) }.getOrNull()
     }
 
-    SettingsSubPage(title = "应用更新", scrollKey = "settings-update") {
+    SettingsSubPage(title = "更新", scrollKey = "settings-update") {
         item {
             SmallTitle("版本更新")
             SettingsGroupCard {
-                SwitchPreference(
-                    title = "自动检查 c001apk 更新",
-                    summary = "每次启动时检查一次最新版本",
-                    checked = settings.autoCheckAppUpdate,
-                    onCheckedChange = settings::updateAutoCheckAppUpdate,
-                    cardListPosition = CardListPosition.Head,
-                )
-                SwitchPreference(
-                    title = "接收预发布更新",
-                    summary = "包含预发布版本；关闭时只接收正式版",
-                    checked = settings.acceptPrereleaseUpdates,
-                    onCheckedChange = settings::updateAcceptPrereleaseUpdates,
-                    cardListPosition = CardListPosition.Middle,
-                )
-                SwitchPreference(
-                    title = "应用内更新",
-                    summary = "开启后在应用内拉取 APK 并发起安装请求；关闭时通过浏览器下载",
-                    checked = settings.inAppUpdate,
-                    onCheckedChange = settings::updateInAppUpdate,
-                    cardListPosition = CardListPosition.Middle,
-                )
                 ArrowPreference(
-                    title = if (checkingUpdate) "正在检查更新…" else "检查更新",
-                    summary = if (settings.acceptPrereleaseUpdates) {
-                        "查看 c001apk 的最新版本（含预发布）"
-                    } else {
-                        "查看 c001apk 的最新正式版本"
-                    },
-                    cardListPosition = CardListPosition.Middle,
+                    title = "检查更新",
+                    summary = if (checkingUpdate) "正在检查…" else "当前版本 ${BuildConfig.VERSION_NAME}",
+                    cardListPosition = CardListPosition.Head,
                     enabled = !checkingUpdate,
-                    onClick = rememberHapticClick {
+                    onClick = rememberHapticClick(enabled = !checkingUpdate) {
                         scope.launch {
                             checkingUpdate = true
                             when (val result = app.updates.check()) {
@@ -123,21 +99,30 @@ fun SettingsUpdateScreen() {
                     },
                 )
                 ArrowPreference(
-                    title = "版本更新说明",
-                    summary = "查看最新版本的更新日志与发布说明",
+                    title = "更新日志",
+                    cardListPosition = CardListPosition.Middle,
+                    onClick = rememberHapticClick { navigator.push(Route.SettingsChangelog) },
+                )
+                SwitchPreference(
+                    title = "自动检查更新",
+                    summary = "每次启动时自动检查最新版本",
+                    checked = settings.autoCheckAppUpdate,
+                    onCheckedChange = settings::updateAutoCheckAppUpdate,
+                    cardListPosition = CardListPosition.Middle,
+                )
+                SwitchPreference(
+                    title = "接收预发布版本",
+                    summary = "包含 pre / beta 预发布更新；关闭时只接收正式版",
+                    checked = settings.acceptPrereleaseUpdates,
+                    onCheckedChange = settings::updateAcceptPrereleaseUpdates,
+                    cardListPosition = CardListPosition.Middle,
+                )
+                SwitchPreference(
+                    title = "应用内更新",
+                    summary = "开启后在应用内下载 APK 并调起安装器；关闭时跳转浏览器下载",
+                    checked = settings.inAppUpdate,
+                    onCheckedChange = settings::updateInAppUpdate,
                     cardListPosition = CardListPosition.Tail,
-                    enabled = !checkingUpdate,
-                    onClick = rememberHapticClick {
-                        scope.launch {
-                            checkingUpdate = true
-                            when (val result = app.updates.check(forceShow = true)) {
-                                is UpdateResult.Available -> update = result
-                                is UpdateResult.Failed -> context.toast(result.message)
-                                else -> context.toast("获取更新说明失败")
-                            }
-                            checkingUpdate = false
-                        }
-                    },
                 )
             }
         }

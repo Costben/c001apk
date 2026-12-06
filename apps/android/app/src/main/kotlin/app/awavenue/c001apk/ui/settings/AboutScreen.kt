@@ -35,6 +35,7 @@ import app.awavenue.c001apk.ui.common.rememberHapticClick
 import app.awavenue.c001apk.ui.common.toImageBitmap
 import app.awavenue.c001apk.ui.common.toast
 import app.awavenue.c001apk.ui.nav.LocalNavigator
+import app.awavenue.c001apk.ui.nav.Route
 import app.awavenue.c001apk.ui.nav.rememberPageListState
 import app.awavenue.c001apk.ui.nav.rememberPageScrollBehavior
 import io.github.suqi8.coui.kmp.basic.AppBarBlurOverlayDefaults
@@ -261,11 +262,10 @@ fun AboutScreen() {
                         onClick = rememberHapticClick(enabled = !checkingUpdate) { launchUpdateCheck(forceShow = false) },
                     )
                     ArrowPreference(
-                        title = "版本更新说明",
-                        summary = "查看最新版本的更新日志与发布说明",
+                        title = "更新日志",
+                        summary = "查看历史版本与发布说明",
                         cardListPosition = CardListPosition.Tail,
-                        enabled = !checkingUpdate,
-                        onClick = rememberHapticClick(enabled = !checkingUpdate) { launchUpdateCheck(forceShow = true) },
+                        onClick = rememberHapticClick { navigator.push(Route.SettingsChangelog) },
                     )
                 }
             }

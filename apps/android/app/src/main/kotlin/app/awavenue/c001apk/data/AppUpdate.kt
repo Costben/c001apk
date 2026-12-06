@@ -282,4 +282,35 @@ class UpdateService(
             checking.set(false)
         }
     }
+
+    suspend fun fetchReleases(
+        includePrerelease: Boolean = settings.acceptPrereleaseUpdates,
+    ): Result<List<AppRelease>> = try {
+        val (code, body) = withContext(Dispatchers.IO) {
+            val request = Request.Builder()
+                .url("https://api.github.com/repos/${Protocol.REPOSITORY}/releases?per_page=30")
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "c001apk-update")
+                .build()
+            http.newCall(request).execute().use { it.code to it.body.string() }
+        }
+        when (code) {
+            403, 429 -> Result.failure(IllegalStateException("请求过于频繁，请稍后重试或查看发布页面"))
+            !in 200..299 -> Result.failure(IllegalStateException("获取更新日志失败（HTTP $code）"))
+            else -> {
+                val releases = AppRelease.fromJsonList(body)
+                    .filter { includePrerelease || it.version.preRelease == null }
+                    .sortedByDescending { it.version }
+                Result.success(releases)
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: IOException) {
+        Result.failure(IllegalStateException("获取更新日志失败，请检查网络后重试"))
+    } catch (e: IllegalArgumentException) {
+        Result.failure(IllegalStateException(e.message ?: "更新信息格式异常"))
+    } catch (_: Exception) {
+        Result.failure(IllegalStateException("暂时无法获取更新日志，请稍后重试"))
+    }
 }

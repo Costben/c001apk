@@ -59,6 +59,7 @@ sealed interface Route {
     data object SettingsContent : Route
     data object SettingsInteraction : Route
     data object SettingsUpdate : Route
+    data object SettingsChangelog : Route
     data object SettingsDevice : Route
     data object SettingsFeedback : Route
     data object Accounts : Route

@@ -111,6 +111,7 @@ import app.awavenue.c001apk.ui.settings.ContentFilterScreen
 import app.awavenue.c001apk.ui.settings.ParamsScreen
 import app.awavenue.c001apk.ui.settings.SettingsAppearanceScreen
 import app.awavenue.c001apk.ui.settings.SettingsBrowseScreen
+import app.awavenue.c001apk.ui.settings.SettingsChangelogScreen
 import app.awavenue.c001apk.ui.settings.SettingsContentScreen
 import app.awavenue.c001apk.ui.settings.SettingsDeviceScreen
 import app.awavenue.c001apk.ui.settings.SettingsFeedbackScreen
@@ -1473,6 +1474,7 @@ private fun RouteHost(route: Route) {
         Route.SettingsContent -> SettingsContentScreen()
         Route.SettingsInteraction -> SettingsInteractionScreen()
         Route.SettingsUpdate -> SettingsUpdateScreen()
+        Route.SettingsChangelog -> SettingsChangelogScreen()
         Route.SettingsDevice -> SettingsDeviceScreen()
         Route.SettingsFeedback -> SettingsFeedbackScreen()
         Route.Accounts -> AccountsScreen()

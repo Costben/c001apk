@@ -4,7 +4,9 @@ import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -89,6 +91,7 @@ fun UpdateDialog(
     prerelease: Boolean,
     notes: String,
     inAppUpdate: Boolean = false,
+    preview: Boolean = false,
     downloadState: InAppUpdateState = InAppUpdateState.Idle,
     onDismiss: () -> Unit,
     onSkip: () -> Unit,
@@ -176,31 +179,35 @@ fun UpdateDialog(
 
             when (val state = downloadState) {
                 is InAppUpdateState.Idle -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = textMargin, top = 12.dp)
-                            .toggleable(
-                                value = skip,
-                                interactionSource = null,
-                                indication = null,
-                                role = Role.Checkbox,
-                                onValueChange = {
-                                    skip = it
-                                    haptic.performHapticFeedback(
-                                        if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff,
-                                    )
-                                },
-                            ),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(state = ToggleableState(skip), onClick = null, colors = checkboxColors)
-                        Text(
-                            "跳过本次更新",
-                            fontSize = 14.sp,
-                            color = COUITheme.colorScheme.onBackgroundVariant,
-                            modifier = Modifier.padding(start = 8.dp),
-                        )
+                    if (!preview) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 20.dp, end = textMargin, top = 12.dp)
+                                .toggleable(
+                                    value = skip,
+                                    interactionSource = null,
+                                    indication = null,
+                                    role = Role.Checkbox,
+                                    onValueChange = {
+                                        skip = it
+                                        haptic.performHapticFeedback(
+                                            if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff,
+                                        )
+                                    },
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(state = ToggleableState(skip), onClick = null, colors = checkboxColors)
+                            Text(
+                                "跳过本次更新",
+                                fontSize = 14.sp,
+                                color = COUITheme.colorScheme.onBackgroundVariant,
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.height(12.dp))
                     }
 
                     DialogButtonBar(
@@ -340,7 +347,11 @@ fun UpdateDialog(
 
 /** 发现新版本: 稍后 closes, 跳过 silences this version for the automatic check, 更新 triggers in-app or browser update. */
 @Composable
-fun AppUpdateDialog(update: UpdateResult.Available, onDismiss: () -> Unit) {
+fun AppUpdateDialog(
+    update: UpdateResult.Available,
+    preview: Boolean = false,
+    onDismiss: () -> Unit,
+) {
     val app = LocalApp.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -388,6 +399,7 @@ fun AppUpdateDialog(update: UpdateResult.Available, onDismiss: () -> Unit) {
         prerelease = isPrerelease,
         notes = release.notes,
         inAppUpdate = inAppUpdateEnabled,
+        preview = preview,
         downloadState = downloadState,
         onDismiss = {
             cancelDownload()
