@@ -204,7 +204,9 @@ private fun MainContent(
     // reports its own search, since every tab stays composed.
     var homeSearchOpen by remember { mutableStateOf(false) }
     var followSearchOpen by remember { mutableStateOf(false) }
-    val searchOpen = homeSearchOpen || followSearchOpen
+    // Shared with the 应用 tab: the ball that edits this sits in the bar, the list one page deeper.
+    val appFilter = remember { AppFilterState() }
+    val searchOpen = homeSearchOpen || followSearchOpen || appFilter.searchOpen
     var barHeightPx by remember { mutableIntStateOf(0) }
     val onHome = pagerState.currentPage == MainTab.Home.ordinal
     val app = LocalApp.current
@@ -243,8 +245,6 @@ private fun MainContent(
         }
     }
     var compose by remember { mutableStateOf(false) }
-    // Shared with the 应用 tab: the ball that edits this sits in the bar, the list one page deeper.
-    val appFilter = remember { AppFilterState() }
     // The menu and the field belong to the 应用 page, so leaving it must not leave them armed.
     val currentHomeTab = homeTabs.getOrNull(homePagerState.currentPage)
     val onAppTab = onHome && currentHomeTab == HomeTab.App
@@ -478,7 +478,7 @@ private fun MainContent(
 
             AppFilterSearchPanel(
                 filter = appFilter,
-                bottomPadding = padding.calculateBottomPadding(),
+                backdrop = backdrop,
                 modifier = Modifier.fillMaxSize(),
             )
 

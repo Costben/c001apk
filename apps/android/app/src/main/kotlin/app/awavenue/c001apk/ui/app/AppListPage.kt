@@ -1,6 +1,10 @@
 package app.awavenue.c001apk.ui.app
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -177,6 +181,22 @@ fun AppListPage(
                 val matched = remember(apps, query, filter.sort, filter.ascending) {
                     apps.matching(query, filter.sort, filter.ascending)
                 }
+                val itemPlacementSpec = remember {
+                    spring<IntOffset>(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = Spring.StiffnessMediumLow,
+                    )
+                }
+                var filterInitialized by remember { mutableStateOf(false) }
+                LaunchedEffect(query, filter.sort, filter.ascending) {
+                    if (!filterInitialized) {
+                        filterInitialized = true
+                        return@LaunchedEffect
+                    }
+                    if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                        listState.animateScrollToItem(0)
+                    }
+                }
                 AppPullToRefresh(
                     isRefreshing = refreshing,
                     onRefresh = { attempts++ },
@@ -209,7 +229,14 @@ fun AppListPage(
                         if (matched.isEmpty()) {
                             item(key = "app-list-empty") {
                                 EmptyState(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                                    modifier = Modifier
+                                        .animateItem(
+                                            fadeInSpec = tween(180),
+                                            fadeOutSpec = tween(140),
+                                            placementSpec = itemPlacementSpec,
+                                        )
+                                        .fillMaxWidth()
+                                        .padding(vertical = 48.dp),
                                     title = "没有匹配的应用",
                                     subtitle = "换个关键词，或者清空筛选",
                                     actionText = "清空筛选",
@@ -222,6 +249,11 @@ fun AppListPage(
                                     row = row,
                                     clip = Modifier.groupedCardClip(index, matched.size),
                                     cardListPosition = cardListPosition(index, matched.size),
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(180),
+                                        fadeOutSpec = tween(140),
+                                        placementSpec = itemPlacementSpec,
+                                    ),
                                 ) {
                                     navigator.push(Route.Apk(row.app.packageName))
                                 }
@@ -239,13 +271,14 @@ private fun AppRowItem(
     row: AppRow,
     clip: Modifier,
     cardListPosition: CardListPosition,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val icon = row.icon
     BasicComponent(
         // The rows stack without gaps and only the outer edges are rounded, so the whole list
         // reads as one long card while each row still composes and recycles on its own.
-        modifier = Modifier
+        modifier = modifier
             .padding(horizontal = 12.dp)
             .then(clip)
             .background(COUITheme.colorScheme.surfaceContainer),
