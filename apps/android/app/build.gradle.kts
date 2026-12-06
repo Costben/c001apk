@@ -31,8 +31,8 @@ android {
         applicationId = "app.awavenue.c001apk.coui"
         minSdk = 23
         targetSdk = 37
-        versionCode = 20205
-        versionName = "2.2.5-pre"
+        versionCode = 20206
+        versionName = "2.2.6-pre"
     }
 
     signingConfigs {
