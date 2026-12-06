@@ -104,10 +104,10 @@ import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.All
 import io.github.suqi8.coui.kmp.icon.extended.ChevronBackward
-import io.github.suqi8.coui.kmp.icon.extended.ContactsCircle
 import io.github.suqi8.coui.kmp.icon.extended.Email
 import io.github.suqi8.coui.kmp.icon.extended.GridView
 import io.github.suqi8.coui.kmp.icon.extended.Reply
+import io.github.suqi8.coui.kmp.icon.line.NavFollow
 import io.github.suqi8.coui.kmp.overlay.OverlayCascadingListPopup
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.overScrollVertical
@@ -126,8 +126,8 @@ private val NotificationCategories = listOf(
     NotificationCategory(NotificationType.System, "全部", COUIIcons.All),
     NotificationCategory(NotificationType.Comment, "评论", COUIIcons.Reply),
     NotificationCategory(NotificationType.Like, "点赞", AppIcons.ThumbUpOutlined),
-    NotificationCategory(NotificationType.At, "@我", AppIcons.ChatBubbleOutlined),
-    NotificationCategory(NotificationType.Follow, "关注", COUIIcons.ContactsCircle),
+    NotificationCategory(NotificationType.At, "@我", AppIcons.AlternateEmail),
+    NotificationCategory(NotificationType.Follow, "关注", COUIIcons.Line.NavFollow),
     NotificationCategory(NotificationType.Message, "私信", COUIIcons.Email),
 )
 
@@ -584,13 +584,13 @@ private fun NotificationShortcuts(
         ShortcutTile(AppIcons.ThumbUpOutlined, "点赞", LikeTileColors, unread(NotificationType.Like)) {
             onOpen(NotificationType.Like)
         }
-        ShortcutTile(COUIIcons.Email, "评论", AtTileColors, unread(NotificationType.Comment)) {
+        ShortcutTile(COUIIcons.Reply, "评论", AtTileColors, unread(NotificationType.Comment)) {
             onOpen(NotificationType.Comment)
         }
-        ShortcutTile(AppIcons.ChatBubbleOutlined, "@我", AtTileColors, unread(NotificationType.At)) {
+        ShortcutTile(AppIcons.AlternateEmail, "@我", AtTileColors, unread(NotificationType.At)) {
             onOpen(NotificationType.At)
         }
-        ShortcutTile(COUIIcons.ContactsCircle, "关注", MessageTileColors, unread(NotificationType.Follow)) {
+        ShortcutTile(COUIIcons.Line.NavFollow, "关注", MessageTileColors, unread(NotificationType.Follow)) {
             onOpen(NotificationType.Follow)
         }
         ShortcutTile(COUIIcons.Email, "私信", MessageTileColors, unread(NotificationType.Message)) {

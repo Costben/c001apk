@@ -77,10 +77,10 @@ import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TopAppBarDefaults
 import io.github.suqi8.coui.kmp.blur.Backdrop
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
+import app.awavenue.c001apk.ui.common.AppIcons
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronBackward
 import io.github.suqi8.coui.kmp.icon.extended.Community
-import io.github.suqi8.coui.kmp.icon.extended.ContactsCircle
 import io.github.suqi8.coui.kmp.icon.extended.GridView
 import io.github.suqi8.coui.kmp.icon.extended.More
 import io.github.suqi8.coui.kmp.icon.extended.Notes
@@ -102,7 +102,7 @@ internal enum class SearchContentType(
     Game("游戏", "game", COUIIcons.Play),
     Topic("话题", "feedTopic", COUIIcons.Community),
     Product("数码", "product", COUIIcons.Phone),
-    User("用户", "user", COUIIcons.ContactsCircle),
+    User("用户", "user", AppIcons.PersonOutlined),
 }
 
 internal enum class SearchType(val label: String, val feedType: String) {

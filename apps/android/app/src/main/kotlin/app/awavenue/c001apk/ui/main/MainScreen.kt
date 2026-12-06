@@ -95,8 +95,6 @@ import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Add
-import io.github.suqi8.coui.kmp.icon.extended.Notes
-import io.github.suqi8.coui.kmp.icon.extended.NotesFill
 import io.github.suqi8.coui.kmp.icon.extended.Update
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.roundToInt
@@ -122,7 +120,7 @@ private enum class MainTab(
     val selectedIcon: ImageVector,
 ) {
     Home("主页", AppIcons.HomeOutlined, AppIcons.HomeFilled),
-    Follow("关注", COUIIcons.Notes, COUIIcons.NotesFill),
+    Follow("关注", AppIcons.FollowOutlined, AppIcons.FollowFilled),
     Mine("我的", AppIcons.PersonOutlined, AppIcons.PersonFilled),
 }
 
