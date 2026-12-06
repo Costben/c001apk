@@ -1,7 +1,12 @@
 package app.awavenue.c001apk.ui.app
 
 import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -11,11 +16,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -40,15 +48,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,6 +83,7 @@ import app.awavenue.c001apk.platform.ObservePackageInstallEvents
 import app.awavenue.c001apk.platform.ResolvedApkDownload
 import app.awavenue.c001apk.platform.installedApp
 import app.awavenue.c001apk.ui.LocalApp
+import app.awavenue.c001apk.ui.common.AppBarTitleSize
 import app.awavenue.c001apk.ui.common.AppFloatingActionButton
 import app.awavenue.c001apk.ui.common.AppPullToRefresh
 import app.awavenue.c001apk.ui.common.NetworkImage
@@ -102,13 +114,21 @@ import app.awavenue.c001apk.ui.nav.LocalRouteTransition
 import app.awavenue.c001apk.ui.nav.Route
 import app.awavenue.c001apk.ui.nav.rememberPageListState
 import app.awavenue.c001apk.ui.nav.rememberPageScrollBehavior
+import app.awavenue.c001apk.ui.search.InPlaceSearchBar
+import app.awavenue.c001apk.ui.search.InPlaceSearchPanel
+import app.awavenue.c001apk.ui.search.SearchResultTabs
+import app.awavenue.c001apk.ui.search.rememberInPlaceSearchState
 import app.awavenue.c001apk.ui.text.buildLinkedReleaseText
+import app.awavenue.c001apk.ui.theme.ChromeDensity
+import io.github.suqi8.coui.kmp.basic.AppBarBlurOverlay
+import io.github.suqi8.coui.kmp.basic.AppBarBlurOverlayDefaults
 import io.github.suqi8.coui.kmp.basic.BindScrollToTop
 import io.github.suqi8.coui.kmp.basic.BindTopAppBarScrollReset
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.Checkbox
 import io.github.suqi8.coui.kmp.basic.CheckboxDefaults
+import io.github.suqi8.coui.kmp.basic.ChipTabDefaults
 import io.github.suqi8.coui.kmp.basic.DropdownItem
 import io.github.suqi8.coui.kmp.basic.DropdownImpl
 import io.github.suqi8.coui.kmp.basic.EmptyState
@@ -116,17 +136,24 @@ import io.github.suqi8.coui.kmp.basic.Icon
 import app.awavenue.c001apk.ui.common.TopBarIconButton
 import io.github.suqi8.coui.kmp.basic.InfiniteProgressIndicator
 import io.github.suqi8.coui.kmp.basic.ListPopupColumn
+import io.github.suqi8.coui.kmp.basic.LocalToolbarBackdropBlurFraction
 import io.github.suqi8.coui.kmp.basic.PopupPositionProvider
+import io.github.suqi8.coui.kmp.basic.ProvideAppBarMaterialRecorder
 import io.github.suqi8.coui.kmp.basic.Scaffold
-import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
 import io.github.suqi8.coui.kmp.basic.SwipeRevealAction
 import io.github.suqi8.coui.kmp.basic.SwipeRevealBox
 import io.github.suqi8.coui.kmp.basic.SwipeRevealDefaults
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextButton
 import io.github.suqi8.coui.kmp.basic.TextField
+import io.github.suqi8.coui.kmp.basic.TopAppBarDefaults
+import io.github.suqi8.coui.kmp.basic.TwoRowTopAppBarDefaults
 import io.github.suqi8.coui.kmp.basic.rememberSwipeRevealState
+import io.github.suqi8.coui.kmp.basic.scrollToTopOnTap
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
+import io.github.suqi8.coui.kmp.blur.isBlurEnabled
+import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
+import io.github.suqi8.coui.kmp.blur.rememberLayeredBackdrop
 import io.github.suqi8.coui.kmp.core.ExperimentalCOUIApi
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Add
@@ -134,7 +161,6 @@ import io.github.suqi8.coui.kmp.icon.extended.ChevronBackward
 import io.github.suqi8.coui.kmp.icon.extended.Edit
 import io.github.suqi8.coui.kmp.icon.extended.More
 import io.github.suqi8.coui.kmp.icon.extended.Refresh
-import io.github.suqi8.coui.kmp.icon.extended.Search
 import io.github.suqi8.coui.kmp.icon.extended.Sort
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
@@ -149,6 +175,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
+
+private const val MATERIAL_MIN_ALPHA = 0.55f
+private val SEARCH_CHIP_GAP = 8.dp
 
 private enum class AppCommentTab(val label: String) {
     Reply("最近回复"),
@@ -197,7 +227,6 @@ fun ApkScreen(packageName: String) {
         scrollBehavior.state.heightOffsetLimit = 0f
         scrollBehavior.state.heightOffset = 0f
     }
-    BindTopAppBarScrollReset(scrollBehavior)
 
     val state = viewModel(key = "apk-detail-$packageName") { ApkDetailState(packageName) }
     var detail by state.detail
@@ -273,6 +302,24 @@ fun ApkScreen(packageName: String) {
     val commentStatus = detail?.apkCommentStatus() ?: 0
     val commentStatusText = detail?.string("commentStatusText").orEmpty()
     val commentsOpen = !isBlocked && commentStatus == 1
+    val showSearch = detail != null && commentsOpen
+
+    val density = LocalDensity.current
+    val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val search = rememberInPlaceSearchState(
+        pageType = "apk",
+        pageParam = id,
+        placeholder = if (appName.isNotEmpty()) "在 $appName 中搜索" else "搜索",
+    )
+    BindTopAppBarScrollReset(scrollBehavior, enabled = !search.expanded)
+    val searchFade = search.searchFade
+    val resultsFade = search.resultsFade
+    val resultScrollState = search.scrollState
+    val resultsShown = search.resultsShown
+    val entryDepth = remember { navigator.stack.size }
+    val overlayAbove = isPreview || navigator.stack.size > entryDepth
+    val searchActive = search.expanded && !overlayAbove
+    BackHandler(enabled = searchActive) { search.close() }
 
     val listViewModel = if (commentsOpen) {
         viewModel(key = "apk-comments-$id-${tab.name}") {
@@ -422,10 +469,60 @@ fun ApkScreen(packageName: String) {
         modifier = Modifier.fillMaxSize(),
         topBar = {
             CompositionLocalProvider(LocalBackdrop provides backdrop) {
-                SmallTopAppBar(
-                    title = appName.ifEmpty { localApp?.appName.orEmpty() },
+                val barContainerColor = COUITheme.colorScheme.surface
+                val materialExtra = AppBarBlurOverlayDefaults.ExtraHeight
+                val materialScrollFraction = remember(
+                    scrollBehavior,
+                    density,
+                    searchFade,
+                    resultsFade,
+                    resultScrollState,
+                ) {
+                    {
+                        val ramp = AppBarBlurOverlayDefaults.scrollAlpha(
+                            abs(scrollBehavior.state.contentOffset),
+                            density,
+                        )
+                        val resultRamp = AppBarBlurOverlayDefaults.scrollAlpha(
+                            abs(resultScrollState.contentOffset),
+                            density,
+                        )
+                        (MATERIAL_MIN_ALPHA + (1f - MATERIAL_MIN_ALPHA) * ramp) * (1f - searchFade.value) +
+                            (MATERIAL_MIN_ALPHA + (1f - MATERIAL_MIN_ALPHA) * resultRamp) * resultsFade.value
+                    }
+                }
+                val blurEnabled = isBlurEnabled()
+                val activeExtra = if (resultsShown) TwoRowTopAppBarDefaults.ExtraHeight else materialExtra
+                val activeExtraPx = if (blurEnabled) with(density) { activeExtra.roundToPx() } else 0
+                val activeFraction = remember(blurEnabled, materialScrollFraction) {
+                    if (blurEnabled) materialScrollFraction else { { 0f } }
+                }
+                val barMaterialLayer = if (backdrop != null) {
+                    rememberLayerBackdrop(upstream = backdrop)
+                } else {
+                    null
+                }
+                val barMaterialBackdrop = if (backdrop != null && barMaterialLayer != null) {
+                    rememberLayeredBackdrop(parent = backdrop, overlay = barMaterialLayer)
+                } else {
+                    null
+                }
+                val hasRetry = detail == null && failure != null && failureKind != ApiFailureKind.Business
+                val hasAddSource = detail == null && failure != null && localApp != null
+                val hasSort = detail != null && commentsOpen
+                val hasMore = detail != null || localApp != null
+                val extraCount = (if (hasRetry) 1 else 0) +
+                    (if (hasAddSource) 1 else 0) +
+                    (if (hasSort) 1 else 0) +
+                    (if (hasMore) 1 else 0)
+                val titleEndInset = 16.dp +
+                    (if (showSearch) 40.dp + (if (extraCount > 0) 6.dp else 0.dp) else 0.dp) +
+                    (if (extraCount > 0) 40.dp * extraCount + TopAppBarDefaults.ActionMenuItemSpacing * (extraCount - 1) else 0.dp) +
+                    8.dp
+                Layout(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .scrollToTopOnTap(enabled = !search.expanded || resultsShown)
                         .onGloballyPositioned {
                             if (!isPreview) {
                                 appBarBounds.reportPage(
@@ -434,138 +531,204 @@ fun ApkScreen(packageName: String) {
                                 )
                             }
                         },
-                    gradientGlass = true,
-                    scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
-                            Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
-                        }
-                    },
-                    actions = {
-                        // Unlisted locally installed apps can add an external update source from the `+`
-                        // button; network failures also keep a retry action.
-                        if (detail == null && failure != null) {
-                            if (failureKind != ApiFailureKind.Business) {
-                                TopBarIconButton(onClick = rememberHapticClick { attempts++ }) {
-                                    Icon(COUIIcons.Refresh, contentDescription = "重试")
-                                }
-                            }
-                            if (localApp != null) {
-                                TopBarIconButton(onClick = rememberHapticClick { githubDialogOpen = true }) {
-                                    Icon(COUIIcons.Add, contentDescription = "添加外部更新源")
-                                }
-                            }
-                        }
-                        if (detail != null && commentsOpen) {
-                            TopBarIconButton(
-                                onClick = rememberHapticClick {
-                                    navigator.push(
-                                        Route.Search(title = appName, pageType = "apk", pageParam = id),
-                                    )
-                                },
-                            ) {
-                                Icon(COUIIcons.Search, contentDescription = "搜索")
-                            }
-                            Box {
-                                TopBarIconButton(onClick = rememberHapticClick { sortMenu = true }) {
-                                    Icon(COUIIcons.Sort, contentDescription = "排序方式：${tab.label}")
-                                }
-                                OverlayListPopup(
-                                    show = sortMenu,
-                                    alignment = PopupPositionProvider.Align.End,
-                                    onDismissRequest = { sortMenu = false },
+                    content = {
+                        ProvideAppBarMaterialRecorder(barMaterialLayer) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(if (blurEnabled) Modifier.padding(bottom = materialExtra) else Modifier),
                                 ) {
-                                    ListPopupColumn {
-                                        val sortOptions = AppCommentTab.entries
-                                        sortOptions.forEachIndexed { index, option ->
-                                            DropdownImpl(
-                                                item = DropdownItem(text = option.label),
-                                                optionSize = sortOptions.size,
-                                                isSelected = tab == option,
-                                                index = index,
-                                                groupKey = "apk-comment-sort",
-                                                role = Role.RadioButton,
-                                                onSelectedIndexChange = {
-                                                    sortMenu = false
-                                                    tab = option
-                                                },
-                                            )
-                                        }
+                                    AppBarBlurOverlay(
+                                        modifier = Modifier.fillMaxSize(),
+                                        containerColor = barContainerColor,
+                                        backdrop = backdrop,
+                                        platformRenderer = false,
+                                        scrollFraction = materialScrollFraction,
+                                        extraHeight = activeExtra,
+                                    ) {
+                                        Spacer(Modifier.fillMaxSize())
                                     }
                                 }
                             }
                         }
-                        if (detail != null || localApp != null) {
-                            val currentDetail = detail
-                            val wdjAppId = remember(storeMatches) {
-                                storeMatches.firstOrNull { it.source == StoreSource.WANDOUJIA }?.appId ?: 0L
-                            }
-                            val historyRoute = Route.ApkHistory(
-                                packageName = packageName,
-                                appName = appName.ifEmpty { localApp?.appName.orEmpty() },
-                                coolapkAppId = id,
-                                coolapkVersionName = currentDetail?.string("apkversionname").orEmpty(),
-                                coolapkVersionCode = currentDetail?.long("apkversioncode") ?: 0L,
-                                coolapkSize = currentDetail?.string("apksize").orEmpty(),
-                                logo = currentDetail?.logo.orEmpty(),
-                                wandoujiaAppId = wdjAppId,
-                            )
-                            Box {
-                                TopBarIconButton(onClick = rememberHapticClick { menu = true }) {
-                                    Icon(COUIIcons.More, contentDescription = "菜单")
-                                }
-                                OverlayListPopup(
-                                    show = menu,
-                                    alignment = PopupPositionProvider.Align.End,
-                                    onDismissRequest = { menu = false },
+                        CompositionLocalProvider(LocalToolbarBackdropBlurFraction provides activeFraction) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Spacer(modifier = Modifier.height(statusBar))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(TopAppBarDefaults.CollapsedHeight),
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    ListPopupColumn {
-                                        val entries = buildList {
-                                            if (currentDetail != null) {
-                                                add("复制链接" to { context.copyText(Protocol.shareLink("apk", id)) })
-                                                add("分享链接" to { context.shareText(Protocol.shareLink("apk", id)) })
-                                            }
-                                            add("历史版本" to { navigator.push(historyRoute) })
-                                            add("下载管理" to { navigator.push(Route.DownloadManager) })
-                                            if (currentDetail != null) {
-                                                add((if (isFollow) "取消关注" else "关注") to { onFollowClick() })
-                                                add(
-                                                    (if (isBlocked) "取消屏蔽" else "屏蔽") to {
-                                                        if (isBlocked) {
-                                                            app.blacklist.unblockTopic(appName)
-                                                        } else {
-                                                            app.blacklist.blockTopic(appName)
+                                    Box(Modifier.fillMaxWidth()) {
+                                        InPlaceSearchBar(
+                                            state = search,
+                                            backdrop = barMaterialBackdrop ?: backdrop,
+                                            showSearchButton = showSearch,
+                                            overlayAbove = overlayAbove,
+                                            extraActions = {
+                                                // Unlisted locally installed apps can add an external update source from the `+`
+                                                // button; network failures also keep a retry action.
+                                                if (hasRetry) {
+                                                    TopBarIconButton(onClick = rememberHapticClick { attempts++ }) {
+                                                        Icon(COUIIcons.Refresh, contentDescription = "重试")
+                                                    }
+                                                }
+                                                if (hasAddSource) {
+                                                    TopBarIconButton(onClick = rememberHapticClick { githubDialogOpen = true }) {
+                                                        Icon(COUIIcons.Add, contentDescription = "添加外部更新源")
+                                                    }
+                                                }
+                                                if (hasSort) {
+                                                    Box {
+                                                        TopBarIconButton(onClick = rememberHapticClick { sortMenu = true }) {
+                                                            Icon(COUIIcons.Sort, contentDescription = "排序方式：${tab.label}")
                                                         }
-                                                        isBlocked = !isBlocked
-                                                    },
-                                                )
+                                                        OverlayListPopup(
+                                                            show = sortMenu,
+                                                            alignment = PopupPositionProvider.Align.End,
+                                                            onDismissRequest = { sortMenu = false },
+                                                        ) {
+                                                            ListPopupColumn {
+                                                                val sortOptions = AppCommentTab.entries
+                                                                sortOptions.forEachIndexed { index, option ->
+                                                                    DropdownImpl(
+                                                                        item = DropdownItem(text = option.label),
+                                                                        optionSize = sortOptions.size,
+                                                                        isSelected = tab == option,
+                                                                        index = index,
+                                                                        groupKey = "apk-comment-sort",
+                                                                        role = Role.RadioButton,
+                                                                        onSelectedIndexChange = {
+                                                                            sortMenu = false
+                                                                            tab = option
+                                                                        },
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                if (hasMore) {
+                                                    val currentDetail = detail
+                                                    val wdjAppId = remember(storeMatches) {
+                                                        storeMatches.firstOrNull { it.source == StoreSource.WANDOUJIA }?.appId ?: 0L
+                                                    }
+                                                    val historyRoute = Route.ApkHistory(
+                                                        packageName = packageName,
+                                                        appName = appName.ifEmpty { localApp?.appName.orEmpty() },
+                                                        coolapkAppId = id,
+                                                        coolapkVersionName = currentDetail?.string("apkversionname").orEmpty(),
+                                                        coolapkVersionCode = currentDetail?.long("apkversioncode") ?: 0L,
+                                                        coolapkSize = currentDetail?.string("apksize").orEmpty(),
+                                                        logo = currentDetail?.logo.orEmpty(),
+                                                        wandoujiaAppId = wdjAppId,
+                                                    )
+                                                    Box {
+                                                        TopBarIconButton(onClick = rememberHapticClick { menu = true }) {
+                                                            Icon(COUIIcons.More, contentDescription = "菜单")
+                                                        }
+                                                        OverlayListPopup(
+                                                            show = menu,
+                                                            alignment = PopupPositionProvider.Align.End,
+                                                            onDismissRequest = { menu = false },
+                                                        ) {
+                                                            ListPopupColumn {
+                                                                val entries = buildList {
+                                                                    if (currentDetail != null) {
+                                                                        add("复制链接" to { context.copyText(Protocol.shareLink("apk", id)) })
+                                                                        add("分享链接" to { context.shareText(Protocol.shareLink("apk", id)) })
+                                                                    }
+                                                                    add("历史版本" to { navigator.push(historyRoute) })
+                                                                    add("下载管理" to { navigator.push(Route.DownloadManager) })
+                                                                    if (currentDetail != null) {
+                                                                        add((if (isFollow) "取消关注" else "关注") to { onFollowClick() })
+                                                                        add(
+                                                                            (if (isBlocked) "取消屏蔽" else "屏蔽") to {
+                                                                                if (isBlocked) {
+                                                                                    app.blacklist.unblockTopic(appName)
+                                                                                } else {
+                                                                                    app.blacklist.blockTopic(appName)
+                                                                                }
+                                                                                isBlocked = !isBlocked
+                                                                            },
+                                                                        )
+                                                                    }
+                                                                }
+                                                                entries.forEachIndexed { index, entry ->
+                                                                    DropdownImpl(
+                                                                        item = DropdownItem(text = entry.first),
+                                                                        optionSize = entries.size,
+                                                                        isSelected = false,
+                                                                        index = index,
+                                                                        groupKey = "apk-menu",
+                                                                        role = Role.Button,
+                                                                        onSelectedIndexChange = {
+                                                                            menu = false
+                                                                            entry.second()
+                                                                        },
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                        )
+                                        androidx.compose.animation.AnimatedVisibility(
+                                            visible = !search.expanded,
+                                            modifier = Modifier
+                                                .align(Alignment.CenterStart)
+                                                .fillMaxWidth(),
+                                            enter = fadeIn(tween(120)),
+                                            exit = fadeOut(tween(120)),
+                                        ) {
+                                            ChromeDensity {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(start = 16.dp, end = titleEndInset),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
+                                                        Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                                                    }
+                                                    CompositionLocalProvider(LocalDensity provides density) {
+                                                        Text(
+                                                            text = appName.ifEmpty { localApp?.appName.orEmpty() },
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .padding(start = TopAppBarDefaults.NavigationIconGap),
+                                                            fontSize = with(density) { AppBarTitleSize.toSp() },
+                                                            fontWeight = FontWeight.Medium,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                        )
+                                                    }
+                                                }
                                             }
-                                        }
-                                        entries.forEachIndexed { index, entry ->
-                                            DropdownImpl(
-                                                item = DropdownItem(text = entry.first),
-                                                optionSize = entries.size,
-                                                isSelected = false,
-                                                index = index,
-                                                groupKey = "apk-menu",
-                                                role = Role.Button,
-                                                onSelectedIndexChange = {
-                                                    menu = false
-                                                    entry.second()
-                                                },
-                                            )
                                         }
                                     }
                                 }
                             }
                         }
                     },
-                )
+                ) { measurables, constraints ->
+                    val rows = measurables[1].measure(constraints.copy(minHeight = 0))
+                    val material = measurables[0].measure(
+                        Constraints.fixed(width = rows.width, height = rows.height + activeExtraPx),
+                    )
+                    layout(rows.width, rows.height) {
+                        material.placeRelative(0, 0)
+                        rows.placeRelative(0, 0)
+                    }
+                }
             }
         },
         floatingActionButton = {
             AppFloatingActionButton(
-                visible = app.session.isLogin && detail != null && commentsOpen,
+                visible = app.session.isLogin && detail != null && commentsOpen && !search.expanded,
                 backdrop = backdrop,
                 onClick = rememberHapticClick { compose = true },
                 icon = COUIIcons.Add,
@@ -598,83 +761,108 @@ fun ApkScreen(packageName: String) {
                             )
                         }
                     }
-                    return@Box
-                }
-
-                AppPullToRefresh(
-                    isRefreshing = listViewModel?.isRefreshing == true,
-                    onRefresh = { if (listViewModel != null) listViewModel.refresh() else attempts++ },
-                    contentPadding = innerPadding,
-                    topAppBarScrollBehavior = scrollBehavior,
-                ) {
-                    CompositionLocalProvider(LocalFeedListState provides listState) {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .overScrollVertical()
-                                .nestedScroll(scrollBehavior.nestedScrollConnection),
-                            contentPadding = PaddingValues(
-                                top = innerPadding.calculateTopPadding() + 12.dp,
-                                bottom = innerPadding.calculateBottomPadding() + 16.dp,
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            item(contentType = "header") {
-                                ApkHeader(
-                                    app = current,
-                                    localApp = localApp,
-                                    activeStoreMatch = activeStoreMatch,
-                                    downloadState = downloadState,
-                                    sourceOptions = headerSourceOptions,
-                                    onSelectSource = { selectedHeaderSourceId = it },
-                                    onOpenIcon = rememberHapticClick {
-                                        navigator.push(Route.ImageView(listOf(current.logo)))
-                                    },
-                                    onDownload = { onDownloadClick() },
-                                )
-                            }
-                            when {
-                                isBlocked -> item(contentType = "state") {
-                                    StateBox { Text("已屏蔽 $appName") }
+                } else {
+                    AppPullToRefresh(
+                        isRefreshing = listViewModel?.isRefreshing == true,
+                        onRefresh = { if (listViewModel != null) listViewModel.refresh() else attempts++ },
+                        contentPadding = innerPadding,
+                        topAppBarScrollBehavior = scrollBehavior,
+                    ) {
+                        CompositionLocalProvider(LocalFeedListState provides listState) {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .overScrollVertical()
+                                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                                contentPadding = PaddingValues(
+                                    top = innerPadding.calculateTopPadding() + 12.dp,
+                                    bottom = innerPadding.calculateBottomPadding() + 16.dp,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                item(contentType = "header") {
+                                    ApkHeader(
+                                        app = current,
+                                        localApp = localApp,
+                                        activeStoreMatch = activeStoreMatch,
+                                        downloadState = downloadState,
+                                        sourceOptions = headerSourceOptions,
+                                        onSelectSource = { selectedHeaderSourceId = it },
+                                        onOpenIcon = rememberHapticClick {
+                                            navigator.push(Route.ImageView(listOf(current.logo)))
+                                        },
+                                        onDownload = { onDownloadClick() },
+                                    )
                                 }
-                                commentStatus != 1 -> item(contentType = "state") {
-                                    StateBox { Text(commentStatusText.ifEmpty { "暂不支持评论" }) }
-                                }
-                                listViewModel != null -> when (val status = listViewModel.status) {
-                                    ListStatus.Loading -> item(contentType = "state") {
-                                        StateBox { InfiniteProgressIndicator() }
+                                when {
+                                    isBlocked -> item(contentType = "state") {
+                                        StateBox { Text("已屏蔽 $appName") }
                                     }
-                                    ListStatus.Empty -> item(contentType = "state") {
-                                        StateBox {
-                                            EmptyState(title = "暂无内容", actionText = "刷新", onActionClick = listViewModel::refresh)
+                                    commentStatus != 1 -> item(contentType = "state") {
+                                        StateBox { Text(commentStatusText.ifEmpty { "暂不支持评论" }) }
+                                    }
+                                    listViewModel != null -> when (val status = listViewModel.status) {
+                                        ListStatus.Loading -> item(contentType = "state") {
+                                            StateBox { InfiniteProgressIndicator() }
                                         }
-                                    }
-                                    is ListStatus.Error -> item(contentType = "state") {
-                                        StateBox {
-                                            EmptyState(
-                                                title = "加载失败",
-                                                subtitle = status.message,
-                                                actionText = "重试",
-                                                onActionClick = listViewModel::refresh,
-                                            )
+                                        ListStatus.Empty -> item(contentType = "state") {
+                                            StateBox {
+                                                EmptyState(title = "暂无内容", actionText = "刷新", onActionClick = listViewModel::refresh)
+                                            }
                                         }
-                                    }
-                                    ListStatus.Content -> {
-                                        itemsIndexed(
-                                            listViewModel.items.filterNot(FeedActions::isHidden),
-                                            key = { index, item ->
-                                                item.entityId.takeIf { it.isNotEmpty() }?.let { "c:$it" } ?: "comment-$index"
-                                            },
-                                            contentType = { _, item -> item.entityTemplate.ifEmpty { item.entityType } },
-                                        ) { _, item -> EntityItem(item) }
-                                        item(contentType = "footer") { CommentFooter(listViewModel) }
+                                        is ListStatus.Error -> item(contentType = "state") {
+                                            StateBox {
+                                                EmptyState(
+                                                    title = "加载失败",
+                                                    subtitle = status.message,
+                                                    actionText = "重试",
+                                                    onActionClick = listViewModel::refresh,
+                                                )
+                                            }
+                                        }
+                                        ListStatus.Content -> {
+                                            itemsIndexed(
+                                                listViewModel.items.filterNot(FeedActions::isHidden),
+                                                key = { index, item ->
+                                                    item.entityId.takeIf { it.isNotEmpty() }?.let { "c:$it" } ?: "comment-$index"
+                                                },
+                                                contentType = { _, item -> item.entityTemplate.ifEmpty { item.entityType } },
+                                            ) { _, item -> EntityItem(item) }
+                                            item(contentType = "footer") { CommentFooter(listViewModel) }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+                val searchChipHeight = ChipTabDefaults.Height
+                InPlaceSearchPanel(
+                    state = search,
+                    historyTop = statusBar + TopAppBarDefaults.CollapsedHeight,
+                    resultContentPadding = PaddingValues(
+                        top = innerPadding.calculateTopPadding() + SEARCH_CHIP_GAP + searchChipHeight + 12.dp,
+                        bottom = innerPadding.calculateBottomPadding() + 12.dp,
+                    ),
+                    bottomPadding = innerPadding.calculateBottomPadding(),
+                    topChromeHeight = SEARCH_CHIP_GAP + searchChipHeight,
+                    topChrome = { rowBackdrop ->
+                        SearchResultTabs(
+                            modifier = Modifier.padding(top = SEARCH_CHIP_GAP),
+                            tabs = search.tabs,
+                            selectedIndex = search.pagerState.currentPage,
+                            onSelectedChange = {
+                                scope.launch { search.pagerState.animateScrollToPage(it) }
+                            },
+                            searchType = search.searchType,
+                            onSearchType = { search.searchType = it },
+                            sortType = search.sortType,
+                            onSortType = { search.sortType = it },
+                            backdrop = rowBackdrop,
+                        )
+                    },
+                )
             }
         }
     }
