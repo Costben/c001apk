@@ -1,5 +1,7 @@
 package app.awavenue.c001apk.ui.message
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,12 +31,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -66,6 +70,7 @@ import app.awavenue.c001apk.ui.common.glassSource
 import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
 import app.awavenue.c001apk.ui.common.rememberHapticClick
 import app.awavenue.c001apk.ui.common.rememberLinkOpener
+import app.awavenue.c001apk.ui.common.toImageBitmap
 import app.awavenue.c001apk.ui.common.toast
 import app.awavenue.c001apk.ui.drafts.DraftPreviewRow
 import app.awavenue.c001apk.ui.follow.localFollowLabel
@@ -102,7 +107,9 @@ import io.github.suqi8.coui.kmp.icon.extended.Settings
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.overScrollVertical
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 我的: the account header, its counters and shortcuts, and preview cards for the lists kept
@@ -647,7 +654,22 @@ private fun plainText(html: String): String =
 
 @Composable
 private fun DownloadPreviewRow(entry: ApkDownloadEntry, onClick: () -> Unit) {
+    val context = LocalContext.current
     val state = entry.state
+    val localIcon by produceState<ImageBitmap?>(
+        initialValue = null,
+        entry.file?.absolutePath,
+        entry.packageName,
+        entry.logo,
+    ) {
+        if (entry.logo.isNotEmpty()) {
+            value = null
+        } else {
+            value = withContext(Dispatchers.IO) {
+                ApkDownloadManager.loadEntryIcon(context, entry)?.toImageBitmap(120)
+            }
+        }
+    }
     val statusText = when (state) {
         is ApkDownloadState.Resolving -> "正在解析…"
         is ApkDownloadState.Downloading -> buildString {
@@ -684,20 +706,33 @@ private fun DownloadPreviewRow(entry: ApkDownloadEntry, onClick: () -> Unit) {
             .padding(vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (entry.logo.isNotEmpty()) {
-            NetworkImage(
+        val iconShape = rememberSquircleShape(9.dp)
+        when {
+            entry.logo.isNotEmpty() -> NetworkImage(
                 entry.logo,
-                Modifier.size(36.dp).clip(rememberSquircleShape(9.dp)),
+                Modifier.size(36.dp).clip(iconShape),
                 contentDescription = entry.appName,
                 crossfade = false,
             )
-        } else {
-            Icon(
-                COUIIcons.FileDownloads,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = COUITheme.colorScheme.onSurfaceVariantSummary,
+            localIcon != null -> Image(
+                bitmap = localIcon!!,
+                contentDescription = entry.appName,
+                modifier = Modifier.size(36.dp).clip(iconShape),
             )
+            else -> Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(iconShape)
+                    .background(COUITheme.colorScheme.secondaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    COUIIcons.FileDownloads,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = COUITheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {

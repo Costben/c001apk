@@ -843,6 +843,12 @@ object ApkDownloadManager {
         appInfo.loadIcon(context.packageManager)
     }.getOrNull()
 
+    fun loadEntryIcon(context: Context, entry: ApkDownloadEntry): Drawable? =
+        entry.file?.let { loadApkIcon(context, it) }
+            ?: entry.packageName.takeIf { it.isNotEmpty() }?.let { pkg ->
+                runCatching { context.packageManager.getApplicationIcon(pkg) }.getOrNull()
+            }
+
     private suspend fun streamDownload(
         packageName: String,
         url: String,

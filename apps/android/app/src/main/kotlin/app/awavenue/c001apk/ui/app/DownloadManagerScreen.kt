@@ -641,12 +641,17 @@ private fun DownloadEntryCard(
     val scope = rememberCoroutineScope()
     val hapticOpen = rememberHapticClick(onClick = onOpenDetail)
 
-    val apkIcon by produceState<ImageBitmap?>(initialValue = null, entry.file?.absolutePath, entry.logo) {
-        if (entry.logo.isNotEmpty() || entry.file == null) {
+    val apkIcon by produceState<ImageBitmap?>(
+        initialValue = null,
+        entry.file?.absolutePath,
+        entry.packageName,
+        entry.logo,
+    ) {
+        if (entry.logo.isNotEmpty()) {
             value = null
         } else {
             value = withContext(Dispatchers.IO) {
-                ApkDownloadManager.loadApkIcon(context, entry.file)?.toImageBitmap(120)
+                ApkDownloadManager.loadEntryIcon(context, entry)?.toImageBitmap(120)
             }
         }
     }
