@@ -121,6 +121,46 @@ data class StoreDownload(
     val sizeBytes: Long = 0L,
 )
 
+data class StoreHistoryVersion(
+    val packageName: String,
+    val displayName: String,
+    val versionName: String,
+    val versionCode: Long,
+    val sizeBytes: Long,
+    val source: StoreSource,
+    val updatedAt: Long = 0L,
+    val minSdkVersion: Int = 0,
+    val changeLog: String = "",
+    val iconUrl: String = "",
+    val appId: Long = 0L,
+    val downloadUrl: String = "",
+    val requiredSigners: List<String> = emptyList(),
+    val metadata: Map<String, String> = emptyMap(),
+) {
+    fun toStoreUpdate(): StoreUpdate = StoreUpdate(
+        packageName = packageName,
+        displayName = displayName,
+        versionName = versionName,
+        versionCode = versionCode,
+        sizeBytes = sizeBytes,
+        changeLog = changeLog,
+        iconUrl = iconUrl,
+        source = source,
+        appId = appId,
+        downloadUrl = downloadUrl,
+        requiredSigners = requiredSigners,
+        metadata = metadata,
+    )
+}
+
+data class StoreHistoryPage(
+    val items: List<StoreHistoryVersion>,
+    val appId: Long = 0L,
+    val nextOffset: Int? = null,
+) {
+    val hasMore: Boolean get() = nextOffset != null && items.isNotEmpty()
+}
+
 interface StoreClient {
     val source: StoreSource
 

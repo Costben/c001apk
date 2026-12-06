@@ -373,4 +373,189 @@ class StoreProtocolsTest {
         assertTrue(StoreSource.FDROID.id in StoreSource.DEFAULT_IDS)
         assertTrue(StoreSource.VIVO.id in StoreSource.DEFAULT_IDS)
     }
+
+    @Test
+    fun wandoujiaParsesHistoryVersionsAndResolvesHistoricalDownload() {
+        val client = WandoujiaStoreClient(OkHttpClient())
+        val body = """
+            {
+              "state": {"code": 2000000, "msg": "Ok"},
+              "data": {
+                "appId": 98765,
+                "packageName": "com.example.hist",
+                "appName": "历史应用",
+                "icon": "https://img.example/icon.png",
+                "nextOffset": 20,
+                "previousVersions": [
+                  {
+                    "versionId": 102,
+                    "versionName": "2.0.0",
+                    "versionCode": 200,
+                    "minSdkVersion": 26,
+                    "size": 1500,
+                    "createTime": 1700000000,
+                    "updateTime": 1700000100,
+                    "downloadUrl": "https://dl.wandoujia.com/app200.apk?size=2048000&md5=deadbeef"
+                  },
+                  {
+                    "versionId": 101,
+                    "versionName": "1.9.0",
+                    "versionCode": 190,
+                    "minSdkVersion": 24,
+                    "size": 1000,
+                    "createTime": 1690000000,
+                    "downloadUrl": "https://dl.wandoujia.com/app190.apk"
+                  },
+                  {
+                    "versionId": 100,
+                    "versionName": "1.0.0",
+                    "versionCode": 100,
+                    "downloadUrl": ""
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val page = client.parseHistoryResponse(body, fallbackAppId = 0L, fallbackPackageName = "com.example.hist")
+        assertEquals(98765L, page.appId)
+        assertEquals(20, page.nextOffset)
+        assertTrue(page.hasMore)
+        assertEquals(2, page.items.size)
+
+        val newest = page.items[0]
+        assertEquals("2.0.0", newest.versionName)
+        assertEquals(200L, newest.versionCode)
+        assertEquals(2048000L, newest.sizeBytes)
+        assertEquals(26, newest.minSdkVersion)
+        assertEquals(1700000100000L, newest.updatedAt)
+        assertEquals("1", newest.metadata["historical"])
+
+        val older = page.items[1]
+        assertEquals(1000L * 1024L, older.sizeBytes)
+        assertEquals(1690000000000L, older.updatedAt)
+
+        val resolved = kotlinx.coroutines.runBlocking {
+            client.resolveDownload(older.toStoreUpdate(), StorePackage("com.example.hist", 200L, "2.0.0"))
+        }
+        assertTrue(resolved.url.startsWith("https://dl.wandoujia.com/app190.apk?seq="))
+    }
+
+    @Test
+    fun fdroidParserPreservesAllVersionsAcrossJsonlRoundTrip() {
+        val rawIndex = """
+            {
+              "apps": [
+                {
+                  "packageName": "org.example.oss",
+                  "suggestedVersionCode": "30",
+                  "lastUpdated": 1700005000000,
+                  "localized": {
+                    "zh-CN": {"name": "开源工具", "whatsNew": "最新更新"}
+                  }
+                }
+              ],
+              "packages": {
+                "org.example.oss": [
+                  {
+                    "versionName": "1.0",
+                    "versionCode": 10,
+                    "apkName": "org.example.oss_10.apk",
+                    "size": 100000,
+                    "hashType": "sha256",
+                    "hash": "${"1".repeat(64)}",
+                    "signer": "${"a".repeat(64)}",
+                    "added": 1680000000000
+                  },
+                  {
+                    "versionName": "3.0",
+                    "versionCode": 30,
+                    "apkName": "org.example.oss_30.apk",
+                    "size": 300000,
+                    "hashType": "sha256",
+                    "hash": "${"3".repeat(64)}",
+                    "signer": "${"a".repeat(64)}",
+                    "added": 1700005000000
+                  },
+                  {
+                    "versionName": "2.0",
+                    "versionCode": 20,
+                    "apkName": "org.example.oss_20.apk",
+                    "size": 200000,
+                    "hashType": "sha256",
+                    "hash": "${"2".repeat(64)}",
+                    "signer": "${"a".repeat(64)}",
+                    "added": 1690000000000
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val parsed = FDroidIndexParser.parse(StringReader(rawIndex), "https://mirror.nju.edu.cn/fdroid/repo")
+        val app = parsed.find("org.example.oss")
+        assertNotNull(app)
+        assertEquals(30L, app!!.versionCode)
+        assertEquals(listOf(30L, 20L, 10L), app.versions.map { it.versionCode })
+
+        val encoded = FDroidIndexParser.encode(app)
+        val decoded = FDroidIndexParser.decode(encoded)
+        assertEquals(listOf(30L, 20L, 10L), decoded.versions.map { it.versionCode })
+        assertEquals("org.example.oss_20.apk", decoded.versions[1].apkName)
+        assertEquals("2".repeat(64), decoded.versions[1].apkHash)
+        assertEquals(1690000000000L, decoded.versions[1].added)
+    }
+
+    @Test
+    fun mergeHistoricalVersionsGroupsByVersionCodeAndFiltersBySource() {
+        val coolapk = HistoricalSourceOffer(
+            sourceId = "coolapk",
+            sourceLabel = "酷安",
+            sortOrder = 0,
+            versionName = "3.0.0",
+            versionCode = 300L,
+            sizeLabel = "15 MB",
+            target = HistoricalSourceTarget.Coolapk(appId = 123, versionCode = 300L),
+        )
+        val wdj300 = StoreHistoryVersion(
+            packageName = "com.demo",
+            displayName = "Demo",
+            versionName = "3.0.0",
+            versionCode = 300L,
+            sizeBytes = 15_000_000L,
+            source = StoreSource.WANDOUJIA,
+            updatedAt = 3000L,
+            downloadUrl = "https://wdj/300.apk",
+        )
+        val wdj200 = StoreHistoryVersion(
+            packageName = "com.demo",
+            displayName = "Demo",
+            versionName = "2.0.0",
+            versionCode = 200L,
+            sizeBytes = 12_000_000L,
+            source = StoreSource.WANDOUJIA,
+            updatedAt = 2000L,
+            downloadUrl = "https://wdj/200.apk",
+        )
+        val fdroid200 = StoreHistoryVersion(
+            packageName = "com.demo",
+            displayName = "Demo",
+            versionName = "2.0.0",
+            versionCode = 200L,
+            sizeBytes = 12_000_100L,
+            source = StoreSource.FDROID,
+            updatedAt = 2100L,
+            downloadUrl = "https://fdroid/200.apk",
+        )
+
+        val groups = mergeHistoricalVersions(coolapk, listOf(wdj200, wdj300, fdroid200))
+        assertEquals(listOf(300L, 200L), groups.map { it.versionCode })
+        assertEquals(listOf("coolapk", "wandoujia"), groups[0].offers.map { it.sourceId })
+        assertEquals(listOf("fdroid", "wandoujia"), groups[1].offers.map { it.sourceId })
+
+        val sources = availableHistorySources(groups)
+        assertEquals(listOf("coolapk", "fdroid", "wandoujia"), sources.map { it.first })
+        assertEquals(listOf(200L), filterHistoricalGroups(groups, "fdroid").map { it.versionCode })
+        assertEquals(listOf(300L, 200L), filterHistoricalGroups(groups, "wandoujia").map { it.versionCode })
+    }
 }

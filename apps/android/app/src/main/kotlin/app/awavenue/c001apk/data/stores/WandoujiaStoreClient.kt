@@ -122,7 +122,8 @@ class WandoujiaStoreClient(
 
     override suspend fun resolveDownload(update: StoreUpdate, installed: StorePackage): StoreDownload =
         withContext(Dispatchers.IO) {
-            val freshUrl = if (update.appId > 0L) {
+            val isHistorical = update.metadata[META_HISTORICAL] == "1"
+            val freshUrl = if (!isHistorical && update.appId > 0L) {
                 runCatching {
                     val detail = fetchDetailObject(update.appId)
                     detail.str("downloadUrl")
@@ -136,6 +137,86 @@ class WandoujiaStoreClient(
             }
             buildStoreDownload(rawUrl, update.sizeBytes)
         }
+
+    suspend fun lookupHistory(
+        packageName: String,
+        appId: Long = 0L,
+        offset: Int = 0,
+    ): StoreHistoryPage = withContext(Dispatchers.IO) {
+        val normalizedPkg = packageName.trim()
+        if (normalizedPkg.isBlank()) return@withContext StoreHistoryPage(emptyList())
+        val requestAppId = appId.coerceAtLeast(0L)
+        val data = buildJsonObject {
+            put("offset", offset)
+            put("appId", requestAppId)
+            put("count", HISTORY_PAGE_SIZE)
+            put("packageName", normalizedPkg)
+            put("page", offset / HISTORY_PAGE_SIZE + 1)
+        }
+        val envelope = buildJsonObject {
+            put("id", requestId())
+            put("client", clientIdentity())
+            put("data", data)
+            put("sign", WandoujiaM90.directSign(data))
+            put("encrypt", "md5")
+        }
+        val bodyText = postJson("/api/resource.app.getHistoryInfo", envelope)
+        parseHistoryResponse(bodyText, requestAppId, normalizedPkg)
+    }
+
+    internal fun parseHistoryResponse(
+        bodyText: String,
+        fallbackAppId: Long,
+        fallbackPackageName: String,
+    ): StoreHistoryPage {
+        val root = runCatching { json.parseToJsonElement(bodyText) as? JsonObject }.getOrNull()
+            ?: throw IllegalStateException("豌豆荚历史版本响应格式异常")
+        val stateCode = (root["state"] as? JsonObject)?.long("code", -1L) ?: -1L
+        if (stateCode == MISSING_PARAM_CODE && fallbackAppId <= 0L) {
+            return StoreHistoryPage(emptyList())
+        }
+        requireSuccess(root, "历史版本")
+        val dataObj = root["data"] as? JsonObject
+            ?: return StoreHistoryPage(emptyList(), appId = fallbackAppId)
+        val respAppId = dataObj.long("appId").takeIf { it > 0L } ?: fallbackAppId
+        val respPkg = dataObj.str("packageName").ifBlank { fallbackPackageName }
+        val displayName = dataObj.str("appName").ifBlank { respPkg }
+        val iconUrl = dataObj.str("icon")
+        val versions = dataObj["previousVersions"] as? JsonArray ?: JsonArray(emptyList())
+        val items = versions.mapNotNull { el ->
+            val item = el as? JsonObject ?: return@mapNotNull null
+            val downloadUrl = item.str("downloadUrl")
+            if (downloadUrl.isBlank()) return@mapNotNull null
+            val versionCode = item.long("versionCode")
+            if (versionCode <= 0L) return@mapNotNull null
+            val sizeFromUrl = urlParameter(downloadUrl, "size")?.toLongOrNull()?.takeIf { it > 0L }
+            val sizeBytes = sizeFromUrl ?: (item.long("size").coerceAtLeast(0L) * 1024L)
+            val updatedSeconds = item.long("updateTime").takeIf { it > 0L } ?: item.long("createTime")
+            StoreHistoryVersion(
+                packageName = respPkg,
+                displayName = displayName,
+                versionName = item.str("versionName"),
+                versionCode = versionCode,
+                sizeBytes = sizeBytes,
+                source = StoreSource.WANDOUJIA,
+                updatedAt = if (updatedSeconds > 0L) updatedSeconds * 1000L else 0L,
+                minSdkVersion = item.long("minSdkVersion").toInt(),
+                iconUrl = iconUrl,
+                appId = respAppId,
+                downloadUrl = downloadUrl,
+                metadata = mapOf(
+                    META_HISTORICAL to "1",
+                    "versionId" to item.long("versionId").toString(),
+                ),
+            )
+        }
+        val nextOffset = (dataObj["nextOffset"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()?.takeIf { it >= 0 }
+        return StoreHistoryPage(
+            items = items,
+            appId = respAppId,
+            nextOffset = nextOffset?.takeIf { items.isNotEmpty() },
+        )
+    }
 
     internal fun buildStoreDownload(rawUrl: String, fallbackSizeBytes: Long): StoreDownload {
         val url = appendSequence(rawUrl, System.currentTimeMillis())
@@ -343,7 +424,10 @@ class WandoujiaStoreClient(
         const val API_VERSION_CODE = 803110002
         const val API_VERSION_NAME = "8.3.11.2"
         const val PRODUCT_ID = 2011
+        const val HISTORY_PAGE_SIZE = 20
+        const val META_HISTORICAL = "historical"
         const val SUCCESS_CODE = 2000000L
+        const val MISSING_PARAM_CODE = 5000020L
         const val API_USER_AGENT = "Dalvik/2.1.0 (Linux; U; Android 15; AppMarket)"
         const val DOWNLOAD_USER_AGENT =
             "Mozilla/4.0 (compatible; MSIE 7.0; Windows NT 5.2; Trident/4.0; " +

@@ -32,6 +32,16 @@ internal data class FDroidLocalizedText(
     val icon: String,
 )
 
+internal data class FDroidPackageVersion(
+    val versionName: String,
+    val versionCode: Long,
+    val apkName: String,
+    val apkSize: Long,
+    val apkHash: String = "",
+    val signer: String = "",
+    val added: Long = 0L,
+)
+
 internal data class FDroidIndexApp(
     val packageName: String,
     val icon: String,
@@ -44,6 +54,7 @@ internal data class FDroidIndexApp(
     val en: FDroidLocalizedText?,
     val apkHash: String = "",
     val signer: String = "",
+    val versions: List<FDroidPackageVersion> = emptyList(),
 ) {
     private fun text(pick: (FDroidLocalizedText) -> String): String =
         zh?.let(pick)?.takeIf { it.isNotBlank() } ?: en?.let(pick).orEmpty()
@@ -108,24 +119,86 @@ internal object FDroidIndexParser {
         put("t", app.lastUpdated)
         put("h", app.apkHash)
         put("sg", app.signer)
+        if (app.versions.isNotEmpty()) {
+            put(
+                "vs",
+                buildJsonArray {
+                    app.versions.forEach { v -> add(encodeVersion(v)) }
+                },
+            )
+        }
         app.zh?.let { put("zh", encodeText(it)) }
         app.en?.let { put("en", encodeText(it)) }
     }.toString()
 
     fun decode(line: String): FDroidIndexApp {
         val o = json.parseToJsonElement(line) as JsonObject
+        val pkgName = o.str("p")
+        val vn = o.str("vn")
+        val vc = o.long("vc")
+        val apkName = o.str("a")
+        val apkSize = o.long("s")
+        val lastUpdated = o.long("t")
+        val apkHash = o.str("h")
+        val signer = o.str("sg")
+        val decodedVersions = (o["vs"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonObject)?.let(::decodeVersion) }
+            .orEmpty()
+            .ifEmpty {
+                if (apkName.isNotBlank() && vc > 0L) {
+                    listOf(
+                        FDroidPackageVersion(
+                            versionName = vn,
+                            versionCode = vc,
+                            apkName = apkName,
+                            apkSize = apkSize,
+                            apkHash = apkHash,
+                            signer = signer,
+                            added = lastUpdated,
+                        ),
+                    )
+                } else {
+                    emptyList()
+                }
+            }
         return FDroidIndexApp(
-            packageName = o.str("p"),
+            packageName = pkgName,
             icon = o.str("i"),
-            versionName = o.str("vn"),
-            versionCode = o.long("vc"),
-            apkName = o.str("a"),
-            apkSize = o.long("s"),
-            lastUpdated = o.long("t"),
-            apkHash = o.str("h"),
-            signer = o.str("sg"),
+            versionName = vn,
+            versionCode = vc,
+            apkName = apkName,
+            apkSize = apkSize,
+            lastUpdated = lastUpdated,
+            apkHash = apkHash,
+            signer = signer,
+            versions = decodedVersions,
             zh = (o["zh"] as? JsonObject)?.let(::decodeText),
             en = (o["en"] as? JsonObject)?.let(::decodeText),
+        )
+    }
+
+    private fun encodeVersion(v: FDroidPackageVersion) = buildJsonObject {
+        put("vn", v.versionName)
+        put("vc", v.versionCode)
+        put("a", v.apkName)
+        put("s", v.apkSize)
+        if (v.apkHash.isNotEmpty()) put("h", v.apkHash)
+        if (v.signer.isNotEmpty()) put("sg", v.signer)
+        if (v.added > 0L) put("t", v.added)
+    }
+
+    private fun decodeVersion(o: JsonObject): FDroidPackageVersion? {
+        val apkName = o.str("a")
+        val vc = o.long("vc")
+        if (apkName.isBlank() || vc <= 0L) return null
+        return FDroidPackageVersion(
+            versionName = o.str("vn"),
+            versionCode = vc,
+            apkName = apkName,
+            apkSize = o.long("s"),
+            apkHash = o.str("h"),
+            signer = o.str("sg"),
+            added = o.long("t"),
         )
     }
 
@@ -159,6 +232,7 @@ internal object FDroidIndexParser {
         var apkSize: Long = 0L
         var apkHash: String = ""
         var signer: String = ""
+        var versions: List<FDroidPackageVersion> = emptyList()
 
         fun toApp() = FDroidIndexApp(
             apkHash = apkHash,
@@ -172,6 +246,7 @@ internal object FDroidIndexParser {
             lastUpdated = lastUpdated,
             zh = zh,
             en = en,
+            versions = versions,
         )
     }
 
@@ -208,6 +283,29 @@ internal object FDroidIndexParser {
 
     private fun applyVersion(draft: AppDraft, versions: JsonArray?) {
         val list = versions?.mapNotNull { it as? JsonObject }.orEmpty()
+        val parsedVersions = list.mapNotNull { v ->
+            val apkName = v.str("apkName")
+            val vc = v.long("versionCode")
+            if (apkName.isBlank() || vc <= 0L) return@mapNotNull null
+            val hash = if (v.str("hashType").equals("sha256", ignoreCase = true)) {
+                v.str("hash").lowercase()
+            } else {
+                ""
+            }
+            FDroidPackageVersion(
+                versionName = v.str("versionName"),
+                versionCode = vc,
+                apkName = apkName,
+                apkSize = v.long("size"),
+                apkHash = hash,
+                signer = v.str("signer").lowercase(),
+                added = v.long("added"),
+            )
+        }
+            .distinctBy { it.versionCode }
+            .sortedByDescending { it.versionCode }
+        draft.versions = parsedVersions
+
         val picked = list.firstOrNull { it.long("versionCode") == draft.suggestedVersionCode }
             ?: list.firstOrNull()
             ?: return
@@ -393,14 +491,70 @@ internal class FDroidRepoClient(
 
     override suspend fun resolveDownload(update: StoreUpdate, installed: StorePackage): StoreDownload {
         val index = loadIndex() ?: throw IllegalStateException("${source.label} 索引加载失败")
-        val entry = index.find(update.packageName)?.takeIf { it.apkName.isNotBlank() }
+        val entry = index.find(update.packageName)
             ?: throw IllegalStateException("${source.label} 未收录该应用的有效安装包")
-        val url = "${index.activeBaseUrl}/${entry.apkName}"
+        val requestedApkName = update.metadata["apkName"].orEmpty()
+        val matchedVersion = entry.versions.firstOrNull { v ->
+            (update.versionCode > 0L && v.versionCode == update.versionCode) ||
+                (requestedApkName.isNotBlank() && v.apkName == requestedApkName)
+        }
+        val apkName = matchedVersion?.apkName?.ifBlank { entry.apkName }
+            ?: requestedApkName.ifBlank { entry.apkName }
+        if (apkName.isBlank()) {
+            throw IllegalStateException("${source.label} 未收录该应用的有效安装包")
+        }
+        val expectedDigest = matchedVersion?.apkHash?.ifBlank { entry.apkHash }
+            ?: update.metadata["sha256"].orEmpty().ifBlank { entry.apkHash }
+        val sizeBytes = (matchedVersion?.apkSize ?: entry.apkSize).takeIf { it > 0L } ?: update.sizeBytes
+        val url = "${index.activeBaseUrl}/$apkName"
         return StoreDownload(
             url = url,
-            expectedDigest = entry.apkHash,
-            sizeBytes = entry.apkSize.takeIf { it > 0L } ?: update.sizeBytes,
+            expectedDigest = expectedDigest,
+            sizeBytes = sizeBytes,
         )
+    }
+
+    suspend fun lookupHistory(packageName: String): List<StoreHistoryVersion> {
+        if (packageName.isBlank()) return emptyList()
+        val index = loadIndex() ?: return emptyList()
+        val entry = index.find(packageName) ?: return emptyList()
+        val icon = iconUrl(entry, index.activeBaseUrl)
+        val versions = entry.versions.ifEmpty {
+            if (entry.apkName.isNotBlank() && entry.versionCode > 0L) {
+                listOf(
+                    FDroidPackageVersion(
+                        versionName = entry.versionName,
+                        versionCode = entry.versionCode,
+                        apkName = entry.apkName,
+                        apkSize = entry.apkSize,
+                        apkHash = entry.apkHash,
+                        signer = entry.signer,
+                        added = entry.lastUpdated,
+                    ),
+                )
+            } else {
+                emptyList()
+            }
+        }
+        return versions
+            .filter { it.apkName.isNotBlank() && it.versionCode > 0L }
+            .sortedByDescending { it.versionCode }
+            .map { v ->
+                StoreHistoryVersion(
+                    packageName = entry.packageName,
+                    displayName = entry.displayName,
+                    versionName = v.versionName,
+                    versionCode = v.versionCode,
+                    sizeBytes = v.apkSize,
+                    source = source,
+                    updatedAt = v.added.takeIf { it > 0L } ?: entry.lastUpdated,
+                    changeLog = if (v.versionCode == entry.versionCode) entry.whatsNew.ifBlank { entry.summary } else "",
+                    iconUrl = icon,
+                    downloadUrl = "${index.activeBaseUrl}/${v.apkName}",
+                    requiredSigners = listOfNotNull(v.signer.takeIf { it.isNotBlank() }),
+                    metadata = mapOf("sha256" to v.apkHash, "apkName" to v.apkName),
+                )
+            }
     }
 
     private suspend fun loadIndex(): FDroidIndex? = withContext(Dispatchers.IO) {
@@ -540,7 +694,7 @@ internal class FDroidRepoClient(
 
         private const val INDEX_JAR_NAME = "index-v1.jar"
         private const val INDEX_JSON_ENTRY = "index-v1.json"
-        private const val CACHE_FILE_NAME = "index-v2.jsonl"
+        private const val CACHE_FILE_NAME = "index-v3.jsonl"
         private const val META_FILE_NAME = "index.meta"
         private const val RECHECK_INTERVAL_MILLIS = 12L * 60 * 60 * 1000L
     }

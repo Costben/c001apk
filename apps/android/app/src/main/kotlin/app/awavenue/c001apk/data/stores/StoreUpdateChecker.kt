@@ -38,6 +38,14 @@ class StoreUpdateChecker(
         val items: List<StoreUpdate>,
     )
 
+    data class StoreHistoryLookupResult(
+        val versions: List<StoreHistoryVersion>,
+        val queriedSources: List<StoreSource>,
+        val failedSources: Map<StoreSource, String> = emptyMap(),
+        val wandoujiaAppId: Long = 0L,
+        val wandoujiaNextOffset: Int? = null,
+    )
+
     fun enabledSources(): List<StoreClient> {
         val enabled = settings.enabledStoreSources
         return clients.filter { it.source.id in enabled }
@@ -171,6 +179,139 @@ class StoreUpdateChecker(
         val client = clients.firstOrNull { it.source == update.source }
             ?: throw IllegalStateException("未找到商店源: ${update.source.label}")
         return client.resolveDownload(update, installed)
+    }
+
+    /**
+     * Collects historical versions from archive-capable sources (`Wandoujia`, `F-Droid`, `IzzyOnDroid`)
+     * along with current versions advertised by other enabled store sources for comparison and source
+     * selection.
+     */
+    suspend fun lookupHistory(
+        packageName: String,
+        wandoujiaAppId: Long = 0L,
+        installedVersionCode: Long = 1L,
+        installedVersionName: String = "",
+    ): StoreHistoryLookupResult {
+        if (packageName.isBlank()) {
+            return StoreHistoryLookupResult(emptyList(), emptyList())
+        }
+        val activeClients = (enabledSources() + clients.filterIsInstance<WandoujiaStoreClient>())
+            .distinctBy { it.source }
+        if (activeClients.isEmpty()) {
+            return StoreHistoryLookupResult(emptyList(), emptyList())
+        }
+
+        val probePackage = StorePackage(
+            packageName = packageName,
+            versionCode = installedVersionCode.coerceAtLeast(1L),
+            versionName = installedVersionName,
+        )
+        val cachedLatest = cachedForPackage(packageName).associateBy { it.source }
+
+        val failed = LinkedHashMap<StoreSource, String>()
+        var resolvedWdjAppId = wandoujiaAppId
+        var nextOffset: Int? = null
+        val versions = mutableListOf<StoreHistoryVersion>()
+
+        supervisorScope {
+            val jobs = activeClients.map { client ->
+                async {
+                    when (client) {
+                        is WandoujiaStoreClient -> {
+                            try {
+                                val page = client.lookupHistory(packageName, appId = wandoujiaAppId, offset = 0)
+                                Triple(client.source, page, null as StoreUpdate?)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Triple(client.source, e.message ?: "查询失败", null)
+                            }
+                        }
+
+                        is FDroidRepoClient -> {
+                            try {
+                                val items = client.lookupHistory(packageName)
+                                Triple(client.source, items, null as StoreUpdate?)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Triple(client.source, e.message ?: "索引读取失败", null)
+                            }
+                        }
+
+                        else -> {
+                            val latest = cachedLatest[client.source] ?: try {
+                                client.lookupPackage(probePackage)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                null
+                            }
+                            Triple(client.source, null, latest)
+                        }
+                    }
+                }
+            }.awaitAll()
+
+            jobs.forEach { (source, payload, latest) ->
+                when (payload) {
+                    is StoreHistoryPage -> {
+                        if (payload.appId > 0L) resolvedWdjAppId = payload.appId
+                        nextOffset = payload.nextOffset
+                        versions += payload.items
+                    }
+
+                    is List<*> -> {
+                        @Suppress("UNCHECKED_CAST")
+                        versions += payload as List<StoreHistoryVersion>
+                    }
+
+                    is String -> {
+                        failed[source] = payload
+                    }
+
+                    null -> {
+                        latest?.let { update ->
+                            versions += StoreHistoryVersion(
+                                packageName = update.packageName,
+                                displayName = update.displayName,
+                                versionName = update.versionName,
+                                versionCode = update.versionCode,
+                                sizeBytes = update.sizeBytes,
+                                source = update.source,
+                                changeLog = update.changeLog,
+                                iconUrl = update.iconUrl,
+                                appId = update.appId,
+                                downloadUrl = update.downloadUrl,
+                                requiredSigners = update.requiredSigners,
+                                metadata = update.metadata,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        return StoreHistoryLookupResult(
+            versions = versions.sortedWith(
+                compareByDescending<StoreHistoryVersion> { it.versionCode }
+                    .thenBy { it.source.ordinal },
+            ),
+            queriedSources = activeClients.map { it.source },
+            failedSources = failed,
+            wandoujiaAppId = resolvedWdjAppId,
+            wandoujiaNextOffset = nextOffset,
+        )
+    }
+
+    suspend fun loadMoreWandoujiaHistory(
+        packageName: String,
+        wandoujiaAppId: Long,
+        offset: Int,
+    ): StoreHistoryPage {
+        val wdj = clients.filterIsInstance<WandoujiaStoreClient>().firstOrNull()
+            ?: return StoreHistoryPage(emptyList())
+        return wdj.lookupHistory(packageName = packageName, appId = wandoujiaAppId, offset = offset)
     }
 
     private fun filterAgainstInstalled(

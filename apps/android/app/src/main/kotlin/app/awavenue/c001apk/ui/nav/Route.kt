@@ -81,6 +81,16 @@ sealed interface Route {
     ) : Route
     data class User(val uid: String) : Route
     data class Apk(val packageName: String) : Route
+    data class ApkHistory(
+        val packageName: String,
+        val appName: String = "",
+        val coolapkAppId: String = "",
+        val coolapkVersionName: String = "",
+        val coolapkVersionCode: Long = 0L,
+        val coolapkSize: String = "",
+        val logo: String = "",
+        val wandoujiaAppId: Long = 0L,
+    ) : Route
     data class Topic(val tag: String) : Route
     data class Product(val id: String) : Route
     /**

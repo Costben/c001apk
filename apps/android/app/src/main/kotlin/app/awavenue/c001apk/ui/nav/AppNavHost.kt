@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import app.awavenue.c001apk.ui.LocalApp
 import app.awavenue.c001apk.ui.account.AccountsScreen
+import app.awavenue.c001apk.ui.app.ApkHistoryScreen
 import app.awavenue.c001apk.ui.app.ApkScreen
 import app.awavenue.c001apk.ui.app.AppUpdateScreen
 import app.awavenue.c001apk.ui.app.DownloadManagerScreen
@@ -1490,6 +1491,7 @@ private fun RouteHost(route: Route) {
         )
         is Route.User -> UserScreen(uid = route.uid)
         is Route.Apk -> ApkScreen(packageName = route.packageName)
+        is Route.ApkHistory -> ApkHistoryScreen(route = route)
         is Route.Topic -> TopicScreen(tag = route.tag)
         is Route.Product -> ProductScreen(id = route.id)
         is Route.RelatedTopics -> RelatedTopicsScreen(url = route.url)
