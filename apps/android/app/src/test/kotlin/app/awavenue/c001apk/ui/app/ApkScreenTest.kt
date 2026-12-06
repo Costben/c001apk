@@ -1,5 +1,7 @@
 package app.awavenue.c001apk.ui.app
 
+import app.awavenue.c001apk.data.stores.StoreSource
+import app.awavenue.c001apk.data.stores.StoreUpdate
 import app.awavenue.c001apk.model.Entity
 import app.awavenue.c001apk.platform.InstalledApp
 import kotlinx.serialization.json.Json
@@ -62,5 +64,37 @@ class ApkScreenTest {
         )
         val remaining = pruneUpdatedApps(updates, installed)
         assertEquals(listOf("com.b"), remaining.map { it.updatePackageName() })
+    }
+
+    @Test
+    fun mergeAppUpdatesDeduplicatesAcrossSourcesAndAllowsOverride() {
+        val installed = mapOf(
+            "com.example.both" to InstalledApp("Both", "com.example.both", "1.0", 100L, 0L, 0L, null),
+            "com.example.storeonly" to InstalledApp("StoreOnly", "com.example.storeonly", "1.0", 100L, 0L, 0L, null),
+        )
+        val coolapk = listOf(
+            entity("""{"id":"1","title":"Both","packageName":"com.example.both","apkversionname":"2.0","apkversioncode":"200"}"""),
+        )
+        val stores = mapOf(
+            "com.example.both" to listOf(
+                StoreUpdate("com.example.both", "Both", "2.0", 200L, 1024L, "", "", StoreSource.XIAOMI, appId = 10L),
+                StoreUpdate("com.example.both", "Both", "2.1", 210L, 1024L, "", "", StoreSource.WANDOUJIA, appId = 20L),
+            ),
+            "com.example.storeonly" to listOf(
+                StoreUpdate("com.example.storeonly", "StoreOnly", "1.5", 150L, 2048L, "", "", StoreSource.XIAOMI, appId = 30L),
+            ),
+        )
+        val merged = mergeAppUpdates(
+            coolapkUpdates = coolapk,
+            githubUpdates = emptyList(),
+            storeUpdatesByPackage = stores,
+            installedByPackage = installed,
+        )
+        assertEquals(2, merged.size)
+        val bothItem = merged.first { it.packageName == "com.example.both" }
+        assertEquals(3, bothItem.candidates.size)
+        assertEquals("wandoujia", bothItem.activeCandidate(null).sourceId)
+        assertEquals("coolapk", bothItem.activeCandidate("coolapk").sourceId)
+        assertEquals("xiaomi", bothItem.activeCandidate("xiaomi").sourceId)
     }
 }

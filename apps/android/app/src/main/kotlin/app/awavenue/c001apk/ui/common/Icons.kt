@@ -180,6 +180,32 @@ object AppIcons {
         }
     }
 
+    /** 线性描边下载管理图标，与顶栏 Store / Search 的 1.9dp 线性风格一致。 */
+    val DownloadOutlined: ImageVector by lazy {
+        outline("DownloadOutlined") {
+            moveTo(12.0f, 4.5f)
+            verticalLineTo(15.0f)
+            moveTo(8.0f, 11.0f)
+            lineTo(12.0f, 15.0f)
+            lineTo(16.0f, 11.0f)
+            moveTo(5.0f, 17.5f)
+            verticalLineTo(18.5f)
+            curveTo(5.0f, 19.33f, 5.67f, 20.0f, 6.5f, 20.0f)
+            horizontalLineTo(17.5f)
+            curveTo(18.33f, 20.0f, 19.0f, 19.33f, 19.0f, 18.5f)
+            verticalLineTo(17.5f)
+        }
+    }
+
+    /** 紧凑向下折线箭头，用于分割下载胶囊右侧的源切换按钮。 */
+    val ChevronDown: ImageVector by lazy {
+        outline("ChevronDown") {
+            moveTo(6.5f, 9.5f)
+            lineTo(12.0f, 15.0f)
+            lineTo(17.5f, 9.5f)
+        }
+    }
+
     private fun outline(name: String, shape: PathBuilder.() -> Unit): ImageVector =
         ImageVector.Builder(
             name = name,

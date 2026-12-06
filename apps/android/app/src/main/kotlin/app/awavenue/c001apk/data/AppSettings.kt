@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.awavenue.c001apk.data.stores.StoreSource
 import app.awavenue.c001apk.ui.home.HomeTab
 
 enum class DarkMode(val label: String) { System("跟随系统"), Off("始终关闭"), On("始终开启") }
@@ -173,6 +174,23 @@ class AppSettings(context: Context) {
     var appUpdateBadge by mutableStateOf(prefs.getBoolean(KEY_APP_UPDATE_BADGE, true))
         private set
 
+    /** Whether the update ball badge shows the numeric update count instead of a plain dot. */
+    var appUpdateBadgeCount by mutableStateOf(prefs.getBoolean(KEY_APP_UPDATE_BADGE_COUNT, false))
+        private set
+
+    /** Whether installed-app update checks query Coolapk. */
+    var coolapkUpdateSource by mutableStateOf(prefs.getBoolean(KEY_COOLAPK_UPDATE_SOURCE, true))
+        private set
+
+    /** Enabled anonymous third-party store IDs for installed-app updates. */
+    var enabledStoreSources by mutableStateOf(
+        prefs.getString(KEY_ENABLED_STORE_SOURCES, null)
+            ?.split(',')
+            ?.filterTo(linkedSetOf()) { StoreSource.fromId(it) != null }
+            ?: StoreSource.DEFAULT_IDS,
+    )
+        private set
+
     /** This client's own release check, once per cold start. */
     var autoCheckAppUpdate by mutableStateOf(prefs.getBoolean(KEY_AUTO_CHECK_APP_UPDATE, true))
         private set
@@ -297,6 +315,24 @@ class AppSettings(context: Context) {
     fun updateAppUpdateBadge(value: Boolean) =
         put { putBoolean(KEY_APP_UPDATE_BADGE, value) }.also { appUpdateBadge = value }
 
+    fun updateAppUpdateBadgeCount(value: Boolean) =
+        put { putBoolean(KEY_APP_UPDATE_BADGE_COUNT, value) }.also { appUpdateBadgeCount = value }
+
+    fun updateCoolapkUpdateSource(value: Boolean) =
+        put { putBoolean(KEY_COOLAPK_UPDATE_SOURCE, value) }.also { coolapkUpdateSource = value }
+
+    fun updateEnabledStoreSources(value: Set<String>) {
+        val normalized = value.filterTo(linkedSetOf()) { StoreSource.fromId(it) != null }
+        put { putString(KEY_ENABLED_STORE_SOURCES, normalized.joinToString(",")) }
+        enabledStoreSources = normalized
+    }
+
+    fun setStoreSourceEnabled(source: StoreSource, enabled: Boolean) {
+        val next = enabledStoreSources.toMutableSet()
+        if (enabled) next += source.id else next -= source.id
+        updateEnabledStoreSources(next)
+    }
+
     fun updateAutoCheckAppUpdate(value: Boolean) =
         put { putBoolean(KEY_AUTO_CHECK_APP_UPDATE, value) }.also { autoCheckAppUpdate = value }
 
@@ -418,6 +454,9 @@ class AppSettings(context: Context) {
         const val KEY_HAPTIC_STRENGTH = "hapticStrength"
         const val KEY_CHECK_UPDATE = "checkUpdate"
         const val KEY_APP_UPDATE_BADGE = "appUpdateBadge"
+        const val KEY_APP_UPDATE_BADGE_COUNT = "appUpdateBadgeCount"
+        const val KEY_COOLAPK_UPDATE_SOURCE = "coolapkUpdateSource"
+        const val KEY_ENABLED_STORE_SOURCES = "enabledStoreSources"
         const val KEY_AUTO_CHECK_APP_UPDATE = "autoCheckAppUpdate"
         const val KEY_ACCEPT_PRERELEASE_UPDATES = "acceptPrereleaseUpdates"
         const val KEY_IN_APP_UPDATE = "inAppUpdate"

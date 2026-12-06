@@ -56,14 +56,19 @@ import app.awavenue.c001apk.data.IgnoredAppUpdate
 import app.awavenue.c001apk.data.IgnoredAppUpdateStore
 import app.awavenue.c001apk.data.InAppUpdater
 import app.awavenue.c001apk.data.TokenUtils
+import app.awavenue.c001apk.data.stores.StorePackage
+import app.awavenue.c001apk.data.stores.StoreSource
+import app.awavenue.c001apk.data.stores.StoreUpdate
 import app.awavenue.c001apk.model.Entity
 import app.awavenue.c001apk.network.ApiFailure
 import app.awavenue.c001apk.platform.ApkDownloadManager
 import app.awavenue.c001apk.platform.InstalledApp
 import app.awavenue.c001apk.platform.ObservePackageInstallEvents
+import app.awavenue.c001apk.platform.ResolvedApkDownload
 import app.awavenue.c001apk.platform.installedApp
 import app.awavenue.c001apk.platform.installedApps
 import app.awavenue.c001apk.ui.LocalApp
+import app.awavenue.c001apk.ui.common.AppIcons
 import app.awavenue.c001apk.ui.common.AppPullToRefresh
 import app.awavenue.c001apk.ui.common.NetworkImage
 import app.awavenue.c001apk.ui.common.TopBarIconButton
@@ -83,6 +88,7 @@ import io.github.suqi8.coui.kmp.basic.BindScrollToTop
 import io.github.suqi8.coui.kmp.basic.ButtonSize
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardDefaults
+import io.github.suqi8.coui.kmp.basic.CardListPosition
 import io.github.suqi8.coui.kmp.basic.DropdownImpl
 import io.github.suqi8.coui.kmp.basic.DropdownItem
 import io.github.suqi8.coui.kmp.basic.EmptyState
@@ -104,11 +110,12 @@ import io.github.suqi8.coui.kmp.core.ExperimentalCOUIApi
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Blocklist
 import io.github.suqi8.coui.kmp.icon.extended.ChevronBackward
-import io.github.suqi8.coui.kmp.icon.extended.FileDownloads
 import io.github.suqi8.coui.kmp.icon.extended.Hide
 import io.github.suqi8.coui.kmp.icon.extended.More
+import io.github.suqi8.coui.kmp.icon.extended.Store
 import io.github.suqi8.coui.kmp.overlay.OverlayBottomSheet
 import io.github.suqi8.coui.kmp.overlay.OverlayListPopup
+import io.github.suqi8.coui.kmp.preference.CheckboxPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.overScrollVertical
 import kotlinx.coroutines.CancellationException
@@ -132,17 +139,20 @@ fun AppUpdateScreen() {
     val backdrop = rememberGlassBackdrop()
 
     var installed by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
-    var updates by remember { mutableStateOf<List<Entity>?>(null) }
-    var githubUpdates by remember { mutableStateOf<List<GitHubUpdateItem>>(emptyList()) }
+    var mergedUpdates by remember { mutableStateOf<List<MergedAppUpdateItem>?>(null) }
+    var sourceOverrides by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var message by remember { mutableStateOf<String?>(null) }
+    var noSourcesEnabled by remember { mutableStateOf(false) }
     var attempts by remember { mutableStateOf(0) }
+    var forceRefresh by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var total by remember { mutableStateOf<Int?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
+    var sourceSheetOpen by remember { mutableStateOf(false) }
     var ignoredDialogOpen by remember { mutableStateOf(false) }
 
-    fun syncTotal(coolapkList: List<Entity>?, ghList: List<GitHubUpdateItem>) {
-        val count = (coolapkList?.size ?: 0) + ghList.size
+    fun syncTotal(items: List<MergedAppUpdateItem>?) {
+        val count = items?.size ?: 0
         total = count.takeIf { it > 0 }
         InstalledAppUpdateState.update(count)
     }
@@ -163,38 +173,71 @@ fun AppUpdateScreen() {
                     ApkDownloadManager.onPackageInstalled(context, it.packageName, it.versionCode)
                 }
             }
-            val currentCoolapk = updates
-            val remainingCoolapk = currentCoolapk?.let { pruneUpdatedApps(it, byPkg, app.ignoredUpdates) }
-            val remainingGithub = pruneUpdatedGitHubApps(githubUpdates, byPkg, app.ignoredUpdates)
-            if (remainingCoolapk?.size != currentCoolapk?.size || remainingGithub.size != githubUpdates.size) {
-                if (remainingCoolapk != null) updates = remainingCoolapk
-                githubUpdates = remainingGithub
-                syncTotal(remainingCoolapk, remainingGithub)
+            val current = mergedUpdates ?: return@launch
+            val remaining = pruneMergedUpdates(current, byPkg, app.ignoredUpdates)
+            if (remaining.size != current.size || remaining != current) {
+                mergedUpdates = remaining
+                syncTotal(remaining)
             }
         }
     }
 
     LaunchedEffect(attempts) {
-        refreshing = updates != null || githubUpdates.isNotEmpty()
+        val isForce = forceRefresh
+        forceRefresh = false
+        refreshing = mergedUpdates != null
+        message = null
+        noSourcesEnabled = false
         try {
             val deviceApps = withContext(Dispatchers.IO) { installedApps(context) }
             installed = deviceApps
             val installedByPkg = deviceApps.associateBy { it.packageName }
             val abis = Build.SUPPORTED_ABIS.toList()
+            val coolapkEnabled = app.settings.coolapkUpdateSource
+            val storeEnabled = app.settings.enabledStoreSources.isNotEmpty()
+            val storePackages = deviceApps.map {
+                StorePackage(
+                    packageName = it.packageName,
+                    versionCode = it.versionCode,
+                    versionName = it.versionName,
+                    isSystemApp = false,
+                )
+            }
 
-            val (coolapkResult, ghResults) = coroutineScope {
+            if (!coolapkEnabled && !storeEnabled && app.githubSources.allSources().isEmpty()) {
+                noSourcesEnabled = true
+                mergedUpdates = emptyList()
+                syncTotal(emptyList())
+                refreshing = false
+                return@LaunchedEffect
+            }
+
+            val (coolapkOutcome, ghResults, storeByPkg) = coroutineScope {
                 val coolapkDeferred = async {
-                    val request = JsonObject(
-                        deviceApps.associate { it.packageName to JsonPrimitive("0,${it.versionCode},0") },
-                    )
-                    app.repository.appsUpdate(TokenUtils.base64NoPad(Json.encodeToString(request)))
+                    if (!coolapkEnabled) {
+                        null
+                    } else {
+                        runCatching {
+                            val request = JsonObject(
+                                deviceApps.associate { it.packageName to JsonPrimitive("0,${it.versionCode},0") },
+                            )
+                            app.repository.appsUpdate(TokenUtils.base64NoPad(Json.encodeToString(request)))
+                        }
+                    }
                 }
                 val ghDeferred = async {
                     app.githubSources.checkAllInstalled(
                         deviceApps.associate { it.packageName to it.versionName },
                     )
                 }
-                coolapkDeferred.await() to ghDeferred.await()
+                val storeDeferred = async {
+                    if (!storeEnabled) {
+                        emptyMap()
+                    } else {
+                        app.storeUpdates.checkAllCandidates(storePackages, force = isForce)
+                    }
+                }
+                Triple(coolapkDeferred.await(), ghDeferred.await(), storeDeferred.await())
             }
 
             val ghItems = ghResults
@@ -208,34 +251,45 @@ fun AppUpdateScreen() {
                         asset = res.release.pickApkAsset(abis),
                     )
                 }
-            githubUpdates = ghItems
 
-            val serverMessage = (coolapkResult["message"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-            if (serverMessage.isNotEmpty() && ghItems.isEmpty()) {
-                message = serverMessage
-                updates = null
+            val coolapkJson = coolapkOutcome?.getOrNull()
+            val coolapkError = coolapkOutcome?.exceptionOrNull()
+            val serverMessage = (coolapkJson?.get("message") as? JsonPrimitive)?.contentOrNull.orEmpty()
+            val coolapkEntities = if (coolapkJson != null && serverMessage.isEmpty()) {
+                (coolapkJson["data"] as? JsonArray).orEmpty()
+                    .mapNotNull { (it as? JsonObject)?.let(::Entity) }
+            } else {
+                emptyList()
+            }
+
+            val merged = mergeAppUpdates(
+                coolapkUpdates = coolapkEntities,
+                githubUpdates = ghItems,
+                storeUpdatesByPackage = storeByPkg,
+                installedByPackage = installedByPkg,
+                ignoredStore = app.ignoredUpdates,
+            )
+
+            if (merged.isEmpty() && coolapkEnabled && (serverMessage.isNotEmpty() || coolapkError != null) && !storeEnabled) {
+                message = serverMessage.ifEmpty {
+                    coolapkError?.let { ApiFailure.from(it).message } ?: "检查更新失败"
+                }
+                mergedUpdates = null
                 total = null
             } else {
-                val data = if (serverMessage.isEmpty()) {
-                    pruneUpdatedApps(
-                        updates = (coolapkResult["data"] as? JsonArray).orEmpty()
-                            .mapNotNull { (it as? JsonObject)?.let(::Entity) },
-                        installedByPackage = installedByPkg,
-                        ignoredStore = app.ignoredUpdates,
-                    )
-                } else {
-                    emptyList()
-                }
                 message = null
-                updates = data
-                syncTotal(data, ghItems)
+                mergedUpdates = merged
+                syncTotal(merged)
+                if (coolapkEnabled && serverMessage.isNotEmpty()) {
+                    context.toast("酷安：${serverMessage}")
+                }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (githubUpdates.isEmpty()) {
+            if (mergedUpdates.isNullOrEmpty()) {
                 message = ApiFailure.from(e).message
-                updates = null
+                mergedUpdates = null
                 total = null
             }
         }
@@ -259,11 +313,16 @@ fun AppUpdateScreen() {
                     },
                     actions = {
                         val activeDownloads = ApkDownloadManager.activeCount()
+                        TopBarIconButton(
+                            onClick = rememberHapticClick { sourceSheetOpen = true },
+                        ) {
+                            Icon(COUIIcons.Store, contentDescription = "选择更新源")
+                        }
                         Box {
                             TopBarIconButton(
                                 onClick = rememberHapticClick { navigator.push(Route.DownloadManager) },
                             ) {
-                                Icon(COUIIcons.FileDownloads, contentDescription = "下载管理")
+                                Icon(AppIcons.DownloadOutlined, contentDescription = "下载管理")
                             }
                             if (activeDownloads > 0) {
                                 Box(
@@ -292,7 +351,10 @@ fun AppUpdateScreen() {
                                     }
                                     val menuEntries = listOf(
                                         ignoredLabel to { ignoredDialogOpen = true },
-                                        "刷新列表" to { attempts++ },
+                                        "刷新列表" to {
+                                            forceRefresh = true
+                                            attempts++
+                                        },
                                     )
                                     menuEntries.forEachIndexed { index, entry ->
                                         DropdownImpl(
@@ -318,19 +380,42 @@ fun AppUpdateScreen() {
     ) { innerPadding ->
         Box(Modifier.fillMaxSize().glassSource(backdrop)) {
             val error = message
-            val list = updates
-            val versions = remember(installed) { installed.associateBy { it.packageName } }
+            val list = mergedUpdates
             when {
                 error != null -> CenterBox(innerPadding) {
-                    EmptyState(title = error, actionText = "重试", onActionClick = { attempts++ })
+                    EmptyState(
+                        title = error,
+                        actionText = "重试",
+                        onActionClick = {
+                            forceRefresh = true
+                            attempts++
+                        },
+                    )
                 }
-                list == null && githubUpdates.isEmpty() -> CenterBox(innerPadding) { InfiniteProgressIndicator() }
-                list.orEmpty().isEmpty() && githubUpdates.isEmpty() -> CenterBox(innerPadding) {
-                    EmptyState(title = "全部应用已是最新版本", actionText = "刷新", onActionClick = { attempts++ })
+                list == null -> CenterBox(innerPadding) { InfiniteProgressIndicator() }
+                noSourcesEnabled && list.isEmpty() -> CenterBox(innerPadding) {
+                    EmptyState(
+                        title = "未启用任何更新源",
+                        actionText = "选择更新源",
+                        onActionClick = { sourceSheetOpen = true },
+                    )
+                }
+                list.isEmpty() -> CenterBox(innerPadding) {
+                    EmptyState(
+                        title = "全部应用已是最新版本",
+                        actionText = "刷新",
+                        onActionClick = {
+                            forceRefresh = true
+                            attempts++
+                        },
+                    )
                 }
                 else -> AppPullToRefresh(
                     isRefreshing = refreshing,
-                    onRefresh = { attempts++ },
+                    onRefresh = {
+                        forceRefresh = true
+                        attempts++
+                    },
                     contentPadding = innerPadding,
                 ) {
                     val listState = rememberLazyListState()
@@ -347,70 +432,64 @@ fun AppUpdateScreen() {
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(
-                            githubUpdates,
-                            key = { "gh:${it.app.packageName}" },
+                            list,
+                            key = { it.packageName },
                         ) { item ->
-                            GitHubAppUpdateCard(
+                            val active = item.activeCandidate(sourceOverrides[item.packageName])
+                            val sourceOptions = remember(item.candidates, active.sourceId) {
+                                item.candidates.map { candidate ->
+                                    DownloadSourceOption(
+                                        id = candidate.sourceId,
+                                        label = candidate.sourceLabel,
+                                        versionSummary = candidate.dropdownSummary,
+                                        selected = candidate.sourceId == active.sourceId,
+                                    )
+                                }
+                            }
+                            MergedAppUpdateCard(
                                 item = item,
+                                active = active,
+                                sourceOptions = sourceOptions,
+                                onSelectSource = { selectedId ->
+                                    sourceOverrides = sourceOverrides + (item.packageName to selectedId)
+                                },
                                 modifier = Modifier.animateItem(),
                                 onIgnoreThis = {
-                                    app.ignoredUpdates.ignoreThisVersion(
-                                        packageName = item.app.packageName,
-                                        appName = item.app.appName,
-                                        versionTag = item.release.tagName,
-                                        displayVersion = item.release.displayVersion,
-                                    )
-                                    val nextGh = githubUpdates.filterNot { it.app.packageName == item.app.packageName }
-                                    githubUpdates = nextGh
-                                    syncTotal(updates, nextGh)
-                                    context.toast("已忽略 ${item.app.appName} 本次更新")
+                                    when (active) {
+                                        is AppUpdateCandidate.GitHub -> app.ignoredUpdates.ignoreThisVersion(
+                                            packageName = item.packageName,
+                                            appName = active.item.app.appName,
+                                            versionTag = active.item.release.tagName,
+                                            displayVersion = active.item.release.displayVersion,
+                                        )
+                                        is AppUpdateCandidate.Coolapk -> app.ignoredUpdates.ignoreThisVersion(
+                                            packageName = item.packageName,
+                                            appName = active.entity.title,
+                                            versionCode = active.versionCode,
+                                            displayVersion = active.displayVersion,
+                                        )
+                                        is AppUpdateCandidate.Store -> app.ignoredUpdates.ignoreThisVersion(
+                                            packageName = item.packageName,
+                                            appName = active.update.displayName,
+                                            versionCode = active.versionCode,
+                                            displayVersion = active.displayVersion,
+                                        )
+                                    }
+                                    val nextList = mergedUpdates.orEmpty().filterNot { it.packageName == item.packageName }
+                                    mergedUpdates = nextList
+                                    syncTotal(nextList)
+                                    context.toast("已忽略 ${active.displayTitle(item.installed)} 本次更新")
                                 },
                                 onIgnoreForever = {
+                                    val title = active.displayTitle(item.installed)
                                     app.ignoredUpdates.ignorePermanently(
-                                        packageName = item.app.packageName,
-                                        appName = item.app.appName,
+                                        packageName = item.packageName,
+                                        appName = title,
                                     )
-                                    val nextGh = githubUpdates.filterNot { it.app.packageName == item.app.packageName }
-                                    githubUpdates = nextGh
-                                    syncTotal(updates, nextGh)
-                                    context.toast("已永久忽略 ${item.app.appName} 更新")
-                                },
-                            )
-                        }
-                        items(
-                            list.orEmpty(),
-                            key = { it.updatePackageName().ifEmpty { it.id } },
-                        ) { item ->
-                            val pkg = item.updatePackageName()
-                            val verName = item.string("apkversionname")
-                            val verCodeStr = item.string("apkversioncode")
-                            val verCode = item.long("apkversioncode") ?: 0L
-                            val displayVer = if (verCodeStr.isNotEmpty()) "$verName ($verCodeStr)" else verName
-                            AppUpdateCard(
-                                app = item,
-                                installed = versions[pkg],
-                                modifier = Modifier.animateItem(),
-                                onIgnoreThis = {
-                                    app.ignoredUpdates.ignoreThisVersion(
-                                        packageName = pkg,
-                                        appName = item.title,
-                                        versionCode = verCode,
-                                        displayVersion = displayVer,
-                                    )
-                                    val nextCoolapk = updates.orEmpty().filterNot { it.updatePackageName() == pkg }
-                                    updates = nextCoolapk
-                                    syncTotal(nextCoolapk, githubUpdates)
-                                    context.toast("已忽略 ${item.title} 本次更新")
-                                },
-                                onIgnoreForever = {
-                                    app.ignoredUpdates.ignorePermanently(
-                                        packageName = pkg,
-                                        appName = item.title,
-                                    )
-                                    val nextCoolapk = updates.orEmpty().filterNot { it.updatePackageName() == pkg }
-                                    updates = nextCoolapk
-                                    syncTotal(nextCoolapk, githubUpdates)
-                                    context.toast("已永久忽略 ${item.title} 更新")
+                                    val nextList = mergedUpdates.orEmpty().filterNot { it.packageName == item.packageName }
+                                    mergedUpdates = nextList
+                                    syncTotal(nextList)
+                                    context.toast("已永久忽略 $title 更新")
                                 },
                             )
                         }
@@ -420,11 +499,35 @@ fun AppUpdateScreen() {
         }
     }
 
+    if (sourceSheetOpen) {
+        val initialCoolapk = remember(sourceSheetOpen) { app.settings.coolapkUpdateSource }
+        val initialStores = remember(sourceSheetOpen) { app.settings.enabledStoreSources }
+        UpdateSourcePickerSheet(
+            coolapkEnabled = app.settings.coolapkUpdateSource,
+            enabledStores = app.settings.enabledStoreSources,
+            onToggleCoolapk = app.settings::updateCoolapkUpdateSource,
+            onToggleStore = app.settings::setStoreSourceEnabled,
+            onDismiss = {
+                sourceSheetOpen = false
+                if (app.settings.coolapkUpdateSource != initialCoolapk ||
+                    app.settings.enabledStoreSources != initialStores
+                ) {
+                    forceRefresh = true
+                    attempts++
+                    scope.launch {
+                        InstalledAppUpdateState.refreshIfNeeded(context, app.repository, force = true)
+                    }
+                }
+            },
+        )
+    }
+
     if (ignoredDialogOpen) {
         IgnoredUpdatesSheet(
             items = app.ignoredUpdates.allIgnored(),
             onUnignore = { pkg ->
                 app.ignoredUpdates.unignore(pkg)
+                forceRefresh = true
                 attempts++
             },
             onDismiss = { ignoredDialogOpen = false },
@@ -433,9 +536,51 @@ fun AppUpdateScreen() {
 }
 
 @Composable
+private fun MergedAppUpdateCard(
+    item: MergedAppUpdateItem,
+    active: AppUpdateCandidate,
+    sourceOptions: List<DownloadSourceOption>,
+    onSelectSource: (String) -> Unit,
+    onIgnoreThis: () -> Unit,
+    onIgnoreForever: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when (active) {
+        is AppUpdateCandidate.Coolapk -> AppUpdateCard(
+            app = active.entity,
+            installed = item.installed,
+            sourceOptions = sourceOptions,
+            onSelectSource = onSelectSource,
+            onIgnoreThis = onIgnoreThis,
+            onIgnoreForever = onIgnoreForever,
+            modifier = modifier,
+        )
+        is AppUpdateCandidate.GitHub -> GitHubAppUpdateCard(
+            item = active.item,
+            sourceOptions = sourceOptions,
+            onSelectSource = onSelectSource,
+            onIgnoreThis = onIgnoreThis,
+            onIgnoreForever = onIgnoreForever,
+            modifier = modifier,
+        )
+        is AppUpdateCandidate.Store -> StoreAppUpdateCard(
+            update = active.update,
+            installed = item.installed,
+            sourceOptions = sourceOptions,
+            onSelectSource = onSelectSource,
+            onIgnoreThis = onIgnoreThis,
+            onIgnoreForever = onIgnoreForever,
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
 private fun AppUpdateCard(
     app: Entity,
     installed: InstalledApp?,
+    sourceOptions: List<DownloadSourceOption>,
+    onSelectSource: (String) -> Unit,
     onIgnoreThis: () -> Unit,
     onIgnoreForever: () -> Unit,
     modifier: Modifier = Modifier,
@@ -453,6 +598,7 @@ private fun AppUpdateCard(
     val currentVersion = installed?.let { "${it.versionName} (${it.versionCode})" } ?: "未知版本"
     val targetVersion = if (versionCode.isNotEmpty()) "$versionName ($versionCode)" else versionName
     val metaLine = listOfNotNull(
+        bitType.takeIf { it.isNotEmpty() },
         fromToday(app.long("lastupdate")).takeIf { it.isNotEmpty() },
         app.string("apksize").takeIf { it.isNotEmpty() },
     ).joinToString(" · ")
@@ -460,7 +606,7 @@ private fun AppUpdateCard(
     UpdateCardFrame(
         modifier = modifier,
         title = app.title,
-        badgeLabel = bitType.ifEmpty { null },
+        badgeLabel = "酷安",
         badgeAccent = false,
         metaLine = metaLine,
         currentVersion = currentVersion,
@@ -477,9 +623,11 @@ private fun AppUpdateCard(
             )
         },
         actionContent = {
-            ApkDownloadPill(
+            SplitApkDownloadPill(
                 state = downloadState,
                 idleText = "更新",
+                options = sourceOptions,
+                onSelectSource = onSelectSource,
                 onClick = {
                     ApkDownloadManager.startOrToggle(
                         context = context,
@@ -498,7 +646,99 @@ private fun AppUpdateCard(
     )
 }
 
-private data class GitHubUpdateItem(
+@Composable
+private fun StoreAppUpdateCard(
+    update: StoreUpdate,
+    installed: InstalledApp?,
+    sourceOptions: List<DownloadSourceOption>,
+    onSelectSource: (String) -> Unit,
+    onIgnoreThis: () -> Unit,
+    onIgnoreForever: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val container = LocalApp.current
+    val navigator = LocalNavigator.current
+    val context = LocalContext.current
+    val icon = remember(installed) { installed?.icon?.toImageBitmap(120) }
+    val displayName = installed?.appName?.ifBlank { update.displayName } ?: update.displayName
+    val currentVersion = installed?.let { "${it.versionName} (${it.versionCode})" } ?: "未知版本"
+    val targetVersion = if (update.versionName.isNotBlank()) {
+        "${update.versionName} (${update.versionCode})"
+    } else {
+        update.versionCode.toString()
+    }
+    val metaLine = listOfNotNull(
+        update.packageName,
+        update.sizeBytes.takeIf { it > 0L }?.let(InAppUpdater::formatBytes),
+    ).joinToString(" · ")
+    val downloadState = ApkDownloadManager.stateOf(update.packageName, update.versionCode)
+
+    UpdateCardFrame(
+        modifier = modifier,
+        title = displayName,
+        badgeLabel = update.source.label,
+        badgeAccent = true,
+        metaLine = metaLine,
+        currentVersion = currentVersion,
+        targetVersion = targetVersion,
+        changelog = update.changeLog.ifBlank { "暂无更新说明" },
+        onClick = { navigator.push(Route.Apk(update.packageName)) },
+        onIgnoreThis = onIgnoreThis,
+        onIgnoreForever = onIgnoreForever,
+        iconContent = {
+            if (icon != null) {
+                Image(
+                    bitmap = icon,
+                    contentDescription = displayName,
+                    modifier = Modifier.size(44.dp).clip(rememberSquircleShape(10.dp)),
+                )
+            } else if (update.iconUrl.isNotBlank()) {
+                NetworkImage(
+                    update.iconUrl,
+                    Modifier.size(44.dp).clip(rememberSquircleShape(10.dp)),
+                    contentDescription = displayName,
+                )
+            }
+        },
+        actionContent = {
+            SplitApkDownloadPill(
+                state = downloadState,
+                idleText = "更新",
+                options = sourceOptions,
+                onSelectSource = onSelectSource,
+                onClick = {
+                    val localPkg = StorePackage(
+                        packageName = update.packageName,
+                        versionCode = installed?.versionCode ?: 0L,
+                        versionName = installed?.versionName.orEmpty(),
+                    )
+                    ApkDownloadManager.startOrToggle(
+                        context = context,
+                        repository = container.repository,
+                        userAgent = container.settings.deviceParams.userAgent,
+                        packageName = update.packageName,
+                        appId = 0,
+                        versionCode = update.versionCode,
+                        appName = displayName,
+                        versionName = update.versionName,
+                        logo = update.iconUrl,
+                        sourceLabel = update.source.label,
+                        resolveDownload = {
+                            val resolved = container.storeUpdates.resolveDownload(update, localPkg)
+                            ResolvedApkDownload(
+                                url = resolved.url,
+                                headers = resolved.headers,
+                                expectedDigest = resolved.expectedDigest,
+                            )
+                        },
+                    )
+                },
+            )
+        },
+    )
+}
+
+internal data class GitHubUpdateItem(
     val app: InstalledApp,
     val source: GitHubUpdateSource,
     val release: GitHubAppRelease,
@@ -508,6 +748,8 @@ private data class GitHubUpdateItem(
 @Composable
 private fun GitHubAppUpdateCard(
     item: GitHubUpdateItem,
+    sourceOptions: List<DownloadSourceOption>,
+    onSelectSource: (String) -> Unit,
     onIgnoreThis: () -> Unit,
     onIgnoreForever: () -> Unit,
     modifier: Modifier = Modifier,
@@ -551,9 +793,11 @@ private fun GitHubAppUpdateCard(
             val asset = item.asset
             if (asset != null) {
                 val downloadState = ApkDownloadManager.stateOf(item.app.packageName, item.release.stateKey)
-                ApkDownloadPill(
+                SplitApkDownloadPill(
                     state = downloadState,
                     idleText = "更新",
+                    options = sourceOptions,
+                    onSelectSource = onSelectSource,
                     onClick = {
                         ApkDownloadManager.startOrToggle(
                             context = context,
@@ -744,6 +988,57 @@ private fun UpdateCardFrame(
 }
 
 @Composable
+internal fun UpdateSourcePickerSheet(
+    coolapkEnabled: Boolean,
+    enabledStores: Set<String>,
+    onToggleCoolapk: (Boolean) -> Unit,
+    onToggleStore: (StoreSource, Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val gestureBar = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
+    var shown by remember { mutableStateOf(true) }
+
+    OverlayBottomSheet(
+        show = shown,
+        title = "选择更新源",
+        subtitle = "开启的商店源将参与更新检查与下载来源切换",
+        insideMargin = DpSize(16.dp, gestureBar + 8.dp),
+        onDismissRequest = { shown = false },
+        onDismissFinished = onDismiss,
+    ) {
+        Card(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            cornerRadius = 17.dp,
+            insideMargin = PaddingValues(0.dp),
+            weight = CardDefaults.GroupWeight,
+        ) {
+            CheckboxPreference(
+                title = "酷安",
+                summary = "从酷安检查已安装应用的更新",
+                checked = coolapkEnabled,
+                onCheckedChange = onToggleCoolapk,
+                cardListPosition = CardListPosition.Head,
+            )
+            CheckboxPreference(
+                title = "小米应用商店",
+                summary = "匿名批量查询（上传已安装应用包名与版本号）",
+                checked = StoreSource.XIAOMI.id in enabledStores,
+                onCheckedChange = { onToggleStore(StoreSource.XIAOMI, it) },
+                cardListPosition = CardListPosition.Middle,
+            )
+            CheckboxPreference(
+                title = "豌豆荚",
+                summary = "匿名批量查询（上传已安装应用包名与版本号）",
+                checked = StoreSource.WANDOUJIA.id in enabledStores,
+                onCheckedChange = { onToggleStore(StoreSource.WANDOUJIA, it) },
+                cardListPosition = CardListPosition.Tail,
+            )
+        }
+    }
+}
+
+@Composable
 private fun IgnoredUpdatesSheet(
     items: List<IgnoredAppUpdate>,
     onUnignore: (packageName: String) -> Unit,
@@ -927,12 +1222,25 @@ internal object InstalledAppUpdateState {
                 return
             }
             val appCtx = context.applicationContext as? C001apkApp
+            val settings = appCtx?.settings
             val githubSources = appCtx?.githubSources
+            val storeUpdates = appCtx?.storeUpdates
             val ignoredStore = appCtx?.ignoredUpdates
             val installedByPkg = deviceApps.associateBy { it.packageName }
+            val coolapkEnabled = settings?.coolapkUpdateSource ?: true
+            val storeEnabled = settings?.enabledStoreSources?.isNotEmpty() ?: false
+            val storePackages = deviceApps.map {
+                StorePackage(
+                    packageName = it.packageName,
+                    versionCode = it.versionCode,
+                    versionName = it.versionName,
+                    isSystemApp = false,
+                )
+            }
 
-            val (coolapkResponse, ghResults) = coroutineScope {
+            val (coolapkResponse, ghResults, storeByPkg) = coroutineScope {
                 val coolapkDeferred = async {
+                    if (!coolapkEnabled) return@async null
                     val request = JsonObject(
                         deviceApps.associate { it.packageName to JsonPrimitive("0,${it.versionCode},0") },
                     )
@@ -945,22 +1253,35 @@ internal object InstalledAppUpdateState {
                         deviceApps.associate { it.packageName to it.versionName },
                     ).orEmpty()
                 }
-                coolapkDeferred.await() to ghDeferred.await()
+                val storeDeferred = async {
+                    if (!storeEnabled || storeUpdates == null) return@async emptyMap()
+                    runCatching { storeUpdates.checkAllCandidates(storePackages, force = force) }.getOrDefault(emptyMap())
+                }
+                Triple(coolapkDeferred.await(), ghDeferred.await(), storeDeferred.await())
             }
 
-            val ghCount = ghResults.count { res ->
+            val ghCountItems = ghResults.filter { res ->
                 res.hasUpdate && ignoredStore?.isGitHubIgnored(res.source.packageName, res.release) != true
+            }.mapNotNull { res ->
+                val local = installedByPkg[res.source.packageName] ?: return@mapNotNull null
+                GitHubUpdateItem(local, res.source, res.release, null)
             }
             val serverMessage = (coolapkResponse?.get("message") as? JsonPrimitive)?.contentOrNull.orEmpty()
-            val coolapkCount = if (coolapkResponse != null && serverMessage.isEmpty()) {
-                val entities = (coolapkResponse["data"] as? JsonArray).orEmpty()
+            val coolapkEntities = if (coolapkResponse != null && serverMessage.isEmpty()) {
+                (coolapkResponse["data"] as? JsonArray).orEmpty()
                     .mapNotNull { (it as? JsonObject)?.let(::Entity) }
-                pruneUpdatedApps(entities, installedByPkg, ignoredStore).size
             } else {
-                0
+                emptyList()
             }
-            if (coolapkResponse != null || ghCount > 0) {
-                update(coolapkCount + ghCount)
+            val merged = mergeAppUpdates(
+                coolapkUpdates = coolapkEntities,
+                githubUpdates = ghCountItems,
+                storeUpdatesByPackage = storeByPkg,
+                installedByPackage = installedByPkg,
+                ignoredStore = ignoredStore,
+            )
+            if (coolapkResponse != null || !coolapkEnabled || storeByPkg.isNotEmpty() || ghCountItems.isNotEmpty()) {
+                update(merged.size)
             }
         } catch (e: CancellationException) {
             throw e
@@ -1006,6 +1327,152 @@ private fun pruneUpdatedGitHubApps(
     val local = installedByPackage[item.app.packageName] ?: return@filter false
     if (ignoredStore?.isGitHubIgnored(item.app.packageName, item.release) == true) return@filter false
     GitHubReleaseMatcher.isNewerRelease(local.versionName, item.release)
+}
+
+internal sealed interface AppUpdateCandidate {
+    val sourceId: String
+    val sourceLabel: String
+    val versionCode: Long
+    val versionName: String
+    val displayVersion: String
+    val dropdownSummary: String
+
+    fun displayTitle(installed: InstalledApp?): String
+
+    data class Coolapk(
+        val entity: Entity,
+        override val versionName: String,
+        override val versionCode: Long,
+    ) : AppUpdateCandidate {
+        override val sourceId: String = "coolapk"
+        override val sourceLabel: String = "酷安"
+        override val displayVersion: String = if (versionCode > 0L) "$versionName ($versionCode)" else versionName
+        override val dropdownSummary: String = listOfNotNull(
+            displayVersion.takeIf { it.isNotBlank() },
+            entity.string("apksize").takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
+
+        override fun displayTitle(installed: InstalledApp?): String =
+            entity.title.ifBlank { installed?.appName.orEmpty() }
+    }
+
+    data class Store(
+        val update: StoreUpdate,
+    ) : AppUpdateCandidate {
+        override val sourceId: String = update.source.id
+        override val sourceLabel: String = update.source.label
+        override val versionCode: Long = update.versionCode
+        override val versionName: String = update.versionName
+        override val displayVersion: String = if (versionName.isNotBlank()) "$versionName ($versionCode)" else versionCode.toString()
+        override val dropdownSummary: String = listOfNotNull(
+            displayVersion.takeIf { it.isNotBlank() },
+            update.sizeBytes.takeIf { it > 0L }?.let(InAppUpdater::formatBytes),
+        ).joinToString(" · ")
+
+        override fun displayTitle(installed: InstalledApp?): String =
+            installed?.appName?.ifBlank { update.displayName } ?: update.displayName
+    }
+
+    data class GitHub(
+        val item: GitHubUpdateItem,
+    ) : AppUpdateCandidate {
+        override val sourceId: String = "github"
+        override val sourceLabel: String = "GitHub"
+        override val versionCode: Long = item.release.stateKey
+        override val versionName: String = item.release.displayVersion
+        override val displayVersion: String = item.release.displayVersion
+        override val dropdownSummary: String = listOfNotNull(
+            displayVersion.takeIf { it.isNotBlank() },
+            item.asset?.let { InAppUpdater.formatBytes(it.sizeBytes) },
+        ).joinToString(" · ")
+
+        override fun displayTitle(installed: InstalledApp?): String = item.app.appName
+    }
+}
+
+internal data class MergedAppUpdateItem(
+    val packageName: String,
+    val installed: InstalledApp?,
+    val candidates: List<AppUpdateCandidate>,
+) {
+    fun activeCandidate(overrideSourceId: String?): AppUpdateCandidate =
+        candidates.firstOrNull { it.sourceId == overrideSourceId } ?: candidates.first()
+}
+
+internal fun mergeAppUpdates(
+    coolapkUpdates: List<Entity>,
+    githubUpdates: List<GitHubUpdateItem>,
+    storeUpdatesByPackage: Map<String, List<StoreUpdate>>,
+    installedByPackage: Map<String, InstalledApp>,
+    ignoredStore: IgnoredAppUpdateStore? = null,
+): List<MergedAppUpdateItem> {
+    val validCoolapk = pruneUpdatedApps(coolapkUpdates, installedByPackage, ignoredStore)
+    val coolapkByPkg = validCoolapk.associateBy { it.updatePackageName() }
+    val ghByPkg = pruneUpdatedGitHubApps(githubUpdates, installedByPackage, ignoredStore)
+        .associateBy { it.app.packageName }
+
+    val orderedPackages = LinkedHashSet<String>().apply {
+        ghByPkg.keys.forEach(::add)
+        coolapkByPkg.keys.forEach(::add)
+        storeUpdatesByPackage.keys.sorted().forEach(::add)
+    }
+
+    return orderedPackages.mapNotNull { pkg ->
+        if (pkg.isBlank()) return@mapNotNull null
+        val local = installedByPackage[pkg]
+        val candidates = buildList {
+            ghByPkg[pkg]?.let { add(AppUpdateCandidate.GitHub(it)) }
+            coolapkByPkg[pkg]?.let { entity ->
+                val verName = entity.string("apkversionname")
+                val verCode = entity.long("apkversioncode") ?: 0L
+                add(AppUpdateCandidate.Coolapk(entity, verName, verCode))
+            }
+            storeUpdatesByPackage[pkg].orEmpty().forEach { update ->
+                if (local == null || update.versionCode <= local.versionCode) return@forEach
+                if (ignoredStore?.isCoolapkIgnored(pkg, update.versionCode) == true) return@forEach
+                add(AppUpdateCandidate.Store(update))
+            }
+        }
+        if (candidates.isEmpty()) return@mapNotNull null
+        val sortedCandidates = candidates.sortedWith(
+            compareBy<AppUpdateCandidate> { if (it is AppUpdateCandidate.GitHub) 0 else 1 }
+                .thenByDescending { it.versionCode }
+                .thenBy { candidatePriority(it) },
+        )
+        MergedAppUpdateItem(
+            packageName = pkg,
+            installed = local,
+            candidates = sortedCandidates,
+        )
+    }
+}
+
+private fun pruneMergedUpdates(
+    items: List<MergedAppUpdateItem>,
+    installedByPackage: Map<String, InstalledApp>,
+    ignoredStore: IgnoredAppUpdateStore?,
+): List<MergedAppUpdateItem> = items.mapNotNull { item ->
+    val local = installedByPackage[item.packageName] ?: return@mapNotNull null
+    val remaining = item.candidates.filter { candidate ->
+        when (candidate) {
+            is AppUpdateCandidate.GitHub ->
+                ignoredStore?.isGitHubIgnored(item.packageName, candidate.item.release) != true &&
+                    GitHubReleaseMatcher.isNewerRelease(local.versionName, candidate.item.release)
+            is AppUpdateCandidate.Coolapk ->
+                ignoredStore?.isCoolapkIgnored(item.packageName, candidate.versionCode) != true &&
+                    candidate.versionCode > local.versionCode
+            is AppUpdateCandidate.Store ->
+                ignoredStore?.isCoolapkIgnored(item.packageName, candidate.versionCode) != true &&
+                    candidate.versionCode > local.versionCode
+        }
+    }
+    if (remaining.isEmpty()) null else item.copy(installed = local, candidates = remaining)
+}
+
+private fun candidatePriority(candidate: AppUpdateCandidate): Int = when (candidate) {
+    is AppUpdateCandidate.GitHub -> 0
+    is AppUpdateCandidate.Coolapk -> 1
+    is AppUpdateCandidate.Store -> 2 + candidate.update.source.ordinal
 }
 
 @Composable

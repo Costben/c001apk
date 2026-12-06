@@ -17,6 +17,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.awavenue.c001apk.BuildConfig
 import app.awavenue.c001apk.data.InAppUpdater
 import app.awavenue.c001apk.data.UpdateResult
+import app.awavenue.c001apk.data.stores.StoreSource
 import app.awavenue.c001apk.platform.ApkDownloadManager
 import app.awavenue.c001apk.platform.InstallerAppOption
 import app.awavenue.c001apk.platform.ShizukuInstaller
@@ -208,10 +209,47 @@ fun SettingsUpdateScreen() {
                     cardListPosition = CardListPosition.Head,
                 )
                 SwitchPreference(
-                    title = "应用更新角标红点",
-                    summary = "检测到应用更新时在更新球右上角显示强调色圆点；关闭后仅高亮图标",
+                    title = "应用更新角标",
+                    summary = "检测到应用更新时在更新球右上角显示强调色角标；关闭后仅高亮图标",
                     checked = settings.appUpdateBadge,
                     onCheckedChange = settings::updateAppUpdateBadge,
+                    cardListPosition = CardListPosition.Middle,
+                    enabled = settings.checkUpdate,
+                )
+                SwitchPreference(
+                    title = "角标显示更新数量",
+                    summary = "开启后在更新球右上角显示实际可更新应用数量，关闭时显示圆点",
+                    checked = settings.appUpdateBadgeCount,
+                    onCheckedChange = settings::updateAppUpdateBadgeCount,
+                    cardListPosition = CardListPosition.Tail,
+                    enabled = settings.checkUpdate && settings.appUpdateBadge,
+                )
+            }
+        }
+        item {
+            SmallTitle("商店更新源")
+            SettingsGroupCard {
+                SwitchPreference(
+                    title = "酷安",
+                    summary = "从酷安检查已安装应用的更新",
+                    checked = settings.coolapkUpdateSource,
+                    onCheckedChange = settings::updateCoolapkUpdateSource,
+                    cardListPosition = CardListPosition.Head,
+                    enabled = settings.checkUpdate,
+                )
+                SwitchPreference(
+                    title = "小米应用商店",
+                    summary = "匿名向小米商店查询已安装应用（上传包名与版本号）",
+                    checked = StoreSource.XIAOMI.id in settings.enabledStoreSources,
+                    onCheckedChange = { settings.setStoreSourceEnabled(StoreSource.XIAOMI, it) },
+                    cardListPosition = CardListPosition.Middle,
+                    enabled = settings.checkUpdate,
+                )
+                SwitchPreference(
+                    title = "豌豆荚",
+                    summary = "匿名向豌豆荚查询已安装应用（上传包名与版本号）",
+                    checked = StoreSource.WANDOUJIA.id in settings.enabledStoreSources,
+                    onCheckedChange = { settings.setStoreSourceEnabled(StoreSource.WANDOUJIA, it) },
                     cardListPosition = CardListPosition.Tail,
                     enabled = settings.checkUpdate,
                 )

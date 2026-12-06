@@ -13,8 +13,10 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -38,15 +40,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
@@ -81,6 +91,7 @@ import io.github.suqi8.coui.kmp.basic.LocalPlatformBottomBarMaterialEnabled
 import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.basic.ScrollToTopBlocker
 import io.github.suqi8.coui.kmp.basic.ScrollToTopPage
+import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Add
@@ -292,10 +303,15 @@ private fun MainContent(
                 // recording on popup dismiss; use COUI's Compose glass engine against `backdrop`.
                 LocalPlatformBottomBarMaterialEnabled provides false,
             ) {
+                var barOrigin by remember { mutableStateOf(Offset.Zero) }
+                var updateBallPos by remember { mutableStateOf<Pair<Offset, IntSize>?>(null) }
+                var badgeSize by remember { mutableStateOf(IntSize.Zero) }
+
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
+                        .onGloballyPositioned { barOrigin = it.positionInRoot() }
                         .onSizeChanged { barHeightPx = it.height }
                         // Sunk out of the window, so it paints nothing over the results and takes
                         // no taps meant for them; an invisible bar left in place would still answer.
@@ -315,6 +331,7 @@ private fun MainContent(
                     val updateBall = onApp && settings.checkUpdate
                     val hasAppUpdates = updateBall && InstalledAppUpdateState.availableCount > 0
                     val showUpdateBadge = hasAppUpdates && settings.appUpdateBadge
+                    val showCountBadge = showUpdateBadge && settings.appUpdateBadgeCount
                     BottomFloatingAccessoryNavigationBar(
                         startAccessoryVisible = onApp,
                         startAccessory = { AppFilterBall(filter = appFilter) },
@@ -330,6 +347,7 @@ private fun MainContent(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
+                                    .onGloballyPositioned { updateBallPos = it.positionInRoot() to it.size }
                                     .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = action),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -358,17 +376,18 @@ private fun MainContent(
                                     },
                                     label = "accessory-mark",
                                 ) { update ->
+                                    val iconTint = if (update && hasAppUpdates) {
+                                        COUITheme.colorScheme.primary
+                                    } else {
+                                        COUITheme.colorScheme.onSurface
+                                    }
                                     Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = if (update) COUIIcons.Update else COUIIcons.Add,
                                             contentDescription = if (update) "更新" else "发布动态",
-                                            tint = if (update && hasAppUpdates) {
-                                                COUITheme.colorScheme.primary
-                                            } else {
-                                                COUITheme.colorScheme.onSurface
-                                            },
+                                            tint = iconTint,
                                         )
-                                        if (update && showUpdateBadge) {
+                                        if (update && showUpdateBadge && !settings.appUpdateBadgeCount) {
                                             Box(
                                                 modifier = Modifier
                                                     .align(Alignment.TopEnd)
@@ -399,6 +418,27 @@ private fun MainContent(
                                 icon = tab.icon,
                                 selectedIcon = tab.selectedIcon,
                                 label = tab.label,
+                            )
+                        }
+                    }
+
+                    val ballAnchor = updateBallPos
+                    if (showCountBadge && ballAnchor != null && ballAnchor.second.width > 0) {
+                        val (ballPos, ballSize) = ballAnchor
+                        val density = LocalDensity.current
+                        val strokeWidth = 2.dp
+                        val innerOverhang = 3.dp
+                        val outerOverhangPx = with(density) { (innerOverhang + strokeWidth).roundToPx() }
+                        val xPx = (ballPos.x - barOrigin.x + ballSize.width + outerOverhangPx - badgeSize.width).roundToInt()
+                        val yPx = (ballPos.y - barOrigin.y - outerOverhangPx).roundToInt()
+                        Box(
+                            modifier = Modifier
+                                .offset { IntOffset(xPx, yPx) }
+                                .onSizeChanged { badgeSize = it },
+                        ) {
+                            UpdateBallCountBadge(
+                                count = InstalledAppUpdateState.availableCount,
+                                strokeWidth = strokeWidth,
                             )
                         }
                     }
@@ -453,6 +493,60 @@ private fun MainContent(
                     onPosted = { compose = false },
                 )
             }
+        }
+    }
+}
+
+/**
+ * Count pill anchored over the upper-right rim of the `56dp` floating update ball,
+ * proportioned (`20dp` inner pill, `12dp` bold numerals, `2dp` background ring) to sit
+ * half-in / half-out of the circular edge without colliding with the centered `Update` icon.
+ */
+@Composable
+private fun UpdateBallCountBadge(
+    count: Int,
+    strokeWidth: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val fontSize = with(density) { 12.dp.toSp() }
+    val baseStyle = COUITheme.textStyles.main
+    val countStyle = remember(fontSize, baseStyle) {
+        baseStyle.copy(
+            fontSize = fontSize,
+            lineHeight = fontSize,
+            fontFeatureSettings = "tnum",
+            lineHeightStyle = LineHeightStyle(
+                alignment = LineHeightStyle.Alignment.Center,
+                trim = LineHeightStyle.Trim.Both,
+            ),
+        )
+    }
+    val label = if (count > 99) "99+" else count.toString()
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(COUITheme.colorScheme.background)
+            .padding(strokeWidth),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .height(20.dp)
+                .defaultMinSize(minWidth = 20.dp)
+                .clip(CircleShape)
+                .background(COUITheme.colorScheme.primary)
+                .padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                color = Color.White,
+                fontSize = fontSize,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                style = countStyle,
+            )
         }
     }
 }

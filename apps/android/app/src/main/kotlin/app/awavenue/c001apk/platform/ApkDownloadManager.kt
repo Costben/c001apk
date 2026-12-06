@@ -40,8 +40,15 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+
+data class ResolvedApkDownload(
+    val url: String,
+    val headers: Map<String, String> = emptyMap(),
+    val expectedDigest: String = "",
+)
 
 sealed interface ApkDownloadState {
     data object Idle : ApkDownloadState
@@ -75,6 +82,8 @@ private data class ApkDownloadMeta(
     val logo: String = "",
     val fileName: String = "",
     val directUrl: String = "",
+    val directHeaders: Map<String, String> = emptyMap(),
+    val expectedDigest: String = "",
     val sourceLabel: String = "",
     val totalBytes: Long = 0L,
     val updatedAt: Long = 0L,
@@ -89,6 +98,15 @@ private data class ApkDownloadMeta(
         put("logo", JsonPrimitive(logo))
         put("fileName", JsonPrimitive(fileName))
         put("directUrl", JsonPrimitive(directUrl))
+        if (directHeaders.isNotEmpty()) {
+            put(
+                "directHeaders",
+                buildJsonObject {
+                    directHeaders.forEach { (k, v) -> put(k, JsonPrimitive(v)) }
+                },
+            )
+        }
+        if (expectedDigest.isNotEmpty()) put("expectedDigest", JsonPrimitive(expectedDigest))
         put("sourceLabel", JsonPrimitive(sourceLabel))
         put("totalBytes", JsonPrimitive(totalBytes))
         put("updatedAt", JsonPrimitive(updatedAt))
@@ -98,6 +116,13 @@ private data class ApkDownloadMeta(
         fun fromJson(obj: JsonObject): ApkDownloadMeta? {
             val pkg = (obj["packageName"] as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
             if (pkg.isEmpty()) return null
+            val headers = (obj["directHeaders"] as? JsonObject)
+                ?.mapNotNull { (k, v) ->
+                    val value = (v as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                    k to value
+                }
+                ?.toMap()
+                .orEmpty()
             return ApkDownloadMeta(
                 packageName = pkg,
                 appId = (obj["appId"] as? JsonPrimitive)?.intOrNull ?: 0,
@@ -108,6 +133,8 @@ private data class ApkDownloadMeta(
                 logo = (obj["logo"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
                 fileName = (obj["fileName"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
                 directUrl = (obj["directUrl"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+                directHeaders = headers,
+                expectedDigest = (obj["expectedDigest"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
                 sourceLabel = (obj["sourceLabel"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
                 totalBytes = (obj["totalBytes"] as? JsonPrimitive)?.longOrNull ?: 0L,
                 updatedAt = (obj["updatedAt"] as? JsonPrimitive)?.longOrNull ?: 0L,
@@ -133,6 +160,8 @@ data class ApkDownloadEntry(
     val apkVersionCode: Long,
     val logo: String,
     val directUrl: String,
+    val directHeaders: Map<String, String>,
+    val expectedDigest: String,
     val sourceLabel: String,
     val file: File?,
     val fileSizeBytes: Long,
@@ -166,6 +195,7 @@ object ApkDownloadManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val jobs = ConcurrentHashMap<String, Job>()
     private val resolvedUrls = ConcurrentHashMap<String, String>()
+    private val resolvers = ConcurrentHashMap<String, suspend () -> ResolvedApkDownload>()
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -347,6 +377,8 @@ object ApkDownloadManager {
                 apkVersionCode = meta?.apkVersionCode?.takeIf { it > 0L } ?: versionCode,
                 logo = meta?.logo.orEmpty(),
                 directUrl = meta?.directUrl.orEmpty(),
+                directHeaders = meta?.directHeaders.orEmpty(),
+                expectedDigest = meta?.expectedDigest.orEmpty(),
                 sourceLabel = meta?.sourceLabel.orEmpty(),
                 file = file,
                 fileSizeBytes = fileSize,
@@ -391,7 +423,10 @@ object ApkDownloadManager {
         versionName: String = "",
         logo: String = "",
         directUrl: String = "",
+        directHeaders: Map<String, String> = emptyMap(),
+        expectedDigest: String = "",
         sourceLabel: String = "",
+        resolveDownload: (suspend () -> ResolvedApkDownload)? = null,
     ) {
         val appContext = context.applicationContext
         val current = stateOf(packageName, versionCode)
@@ -418,7 +453,26 @@ object ApkDownloadManager {
         val now = System.currentTimeMillis()
         val prevMeta = metas[packageName]
         val apkFile = cachedApkFile(appContext, packageName, versionCode)
-        val resolvedDirectUrl = directUrl.ifBlank { prevMeta?.directUrl.orEmpty() }
+        val cacheKey = "$packageName:$versionCode"
+        if (resolveDownload != null) {
+            resolvers[cacheKey] = resolveDownload
+        }
+        val activeResolver = resolveDownload ?: if (directUrl.isBlank()) resolvers[cacheKey] else null
+        val resolvedDirectUrl = when {
+            directUrl.isNotBlank() -> directUrl
+            activeResolver != null -> ""
+            else -> prevMeta?.directUrl.orEmpty()
+        }
+        val resolvedHeaders = when {
+            directHeaders.isNotEmpty() -> directHeaders
+            activeResolver != null || directUrl.isNotBlank() -> emptyMap()
+            else -> prevMeta?.directHeaders.orEmpty()
+        }
+        val resolvedDigest = when {
+            expectedDigest.isNotBlank() -> expectedDigest
+            activeResolver != null || directUrl.isNotBlank() -> ""
+            else -> prevMeta?.expectedDigest.orEmpty()
+        }
         val resolvedSource = sourceLabel.ifBlank { prevMeta?.sourceLabel.orEmpty() }
         val updatedMeta = ApkDownloadMeta(
             packageName = packageName,
@@ -430,6 +484,8 @@ object ApkDownloadManager {
             logo = logo.ifBlank { prevMeta?.logo.orEmpty() },
             fileName = apkFile.name,
             directUrl = resolvedDirectUrl,
+            directHeaders = resolvedHeaders,
+            expectedDigest = resolvedDigest,
             sourceLabel = resolvedSource,
             totalBytes = prevMeta?.totalBytes ?: 0L,
             updatedAt = now,
@@ -439,15 +495,14 @@ object ApkDownloadManager {
         persistMetas(appContext)
 
         val job = scope.launch {
-            val cacheKey = "$packageName:$versionCode"
             val tmpFile = File(apkFile.parentFile, "${apkFile.name}.tmp")
             try {
                 // Reuse an already downloaded, verified APK of the exact same package & version.
-                val cachedArchive = withContext(Dispatchers.IO) {
-                    if (apkFile.exists() && apkFile.length() > 0L) parseAndVerifyApk(appContext, apkFile, packageName) else null
+                val cachedCheck = withContext(Dispatchers.IO) {
+                    if (apkFile.exists() && apkFile.length() > 0L) verifyApkFile(appContext, apkFile, packageName) else null
                 }
-                if (cachedArchive != null) {
-                    val realVerCode = packageVersionCode(cachedArchive)
+                if (cachedCheck is ApkVerifyResult.Valid) {
+                    val realVerCode = packageVersionCode(cachedCheck.info)
                     metas[packageName] = (metas[packageName] ?: updatedMeta).copy(
                         apkVersionCode = realVerCode,
                         fileName = apkFile.name,
@@ -458,17 +513,36 @@ object ApkDownloadManager {
                     persistMetas(appContext)
                     launchInstaller(context, apkFile)
                     return@launch
+                } else if (cachedCheck is ApkVerifyResult.Invalid) {
+                    withContext(Dispatchers.IO) { apkFile.delete() }
                 }
 
-                val targetUrl = resolvedDirectUrl.ifBlank { null }
-                    ?: resolvedUrls[cacheKey]
-                    ?: repository.appDownloadUrl(
-                        packageName = packageName,
-                        id = appId,
-                        versionCode = versionCode.toInt(),
-                    )?.also { resolvedUrls[cacheKey] = it }
+                val target: ResolvedApkDownload = when {
+                    activeResolver != null -> activeResolver().also { resolved ->
+                        metas[packageName] = (metas[packageName] ?: updatedMeta).copy(
+                            directUrl = resolved.url,
+                            directHeaders = resolved.headers,
+                            expectedDigest = resolved.expectedDigest,
+                        )
+                        persistMetas(appContext)
+                    }
+                    resolvedDirectUrl.isNotBlank() -> ResolvedApkDownload(
+                        url = resolvedDirectUrl,
+                        headers = resolvedHeaders,
+                        expectedDigest = resolvedDigest,
+                    )
+                    else -> {
+                        val coolapkUrl = resolvedUrls[cacheKey]
+                            ?: repository.appDownloadUrl(
+                                packageName = packageName,
+                                id = appId,
+                                versionCode = versionCode.toInt(),
+                            )?.also { resolvedUrls[cacheKey] = it }
+                        ResolvedApkDownload(url = coolapkUrl.orEmpty())
+                    }
+                }
 
-                if (targetUrl.isNullOrBlank()) {
+                if (target.url.isBlank()) {
                     states[packageName] = ApkDownloadState.Failed(versionCode, "无法获取下载链接")
                     appContext.toast("无法获取下载链接，请稍后重试")
                     return@launch
@@ -484,8 +558,10 @@ object ApkDownloadManager {
 
                 val downloaded = withContext(Dispatchers.IO) {
                     streamDownload(
-                        url = targetUrl,
+                        url = target.url,
                         userAgent = userAgent,
+                        extraHeaders = target.headers,
+                        expectedDigest = target.expectedDigest,
                         tmpFile = tmpFile,
                         destFile = apkFile,
                         onProgress = { progress, readBytes, totalBytes, speedBytesPerSec ->
@@ -514,24 +590,27 @@ object ApkDownloadManager {
                     return@launch
                 }
 
-                val archive = withContext(Dispatchers.IO) { parseAndVerifyApk(appContext, apkFile, packageName) }
-                if (archive == null) {
-                    withContext(Dispatchers.IO) { apkFile.delete() }
-                    states[packageName] = ApkDownloadState.Failed(versionCode, "安装包校验失败")
-                    appContext.toast("安装包校验失败，请重试")
-                    return@launch
+                val verification = withContext(Dispatchers.IO) { verifyApkFile(appContext, apkFile, packageName) }
+                when (verification) {
+                    is ApkVerifyResult.Invalid -> {
+                        withContext(Dispatchers.IO) { apkFile.delete() }
+                        states[packageName] = ApkDownloadState.Failed(versionCode, verification.reason)
+                        appContext.toast(verification.reason)
+                        return@launch
+                    }
+                    is ApkVerifyResult.Valid -> {
+                        val realVerCode = packageVersionCode(verification.info)
+                        metas[packageName] = (metas[packageName] ?: updatedMeta).copy(
+                            apkVersionCode = realVerCode,
+                            fileName = apkFile.name,
+                            totalBytes = apkFile.length(),
+                            updatedAt = System.currentTimeMillis(),
+                        )
+                        states[packageName] = ApkDownloadState.ReadyToInstall(versionCode, apkFile)
+                        persistMetas(appContext)
+                        launchInstaller(context, apkFile)
+                    }
                 }
-
-                val realVerCode = packageVersionCode(archive)
-                metas[packageName] = (metas[packageName] ?: updatedMeta).copy(
-                    apkVersionCode = realVerCode,
-                    fileName = apkFile.name,
-                    totalBytes = apkFile.length(),
-                    updatedAt = System.currentTimeMillis(),
-                )
-                states[packageName] = ApkDownloadState.ReadyToInstall(versionCode, apkFile)
-                persistMetas(appContext)
-                launchInstaller(context, apkFile)
             } catch (e: CancellationException) {
                 withContext(Dispatchers.IO) { tmpFile.delete() }
                 if (states[packageName] !is ApkDownloadState.ReadyToInstall) {
@@ -652,6 +731,8 @@ object ApkDownloadManager {
     private suspend fun streamDownload(
         url: String,
         userAgent: String,
+        extraHeaders: Map<String, String>,
+        expectedDigest: String,
         tmpFile: File,
         destFile: File,
         onProgress: (progress: Float, downloadedBytes: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit,
@@ -659,9 +740,16 @@ object ApkDownloadManager {
         val request = Request.Builder()
             .url(url)
             .apply {
-                if (userAgent.isNotBlank()) header("User-Agent", userAgent)
+                val hasUa = extraHeaders.keys.any { it.equals("User-Agent", ignoreCase = true) }
+                if (!hasUa && userAgent.isNotBlank()) header("User-Agent", userAgent)
+                extraHeaders.forEach { (key, value) ->
+                    if (key.isNotBlank() && value.isNotBlank()) header(key, value)
+                }
             }
             .build()
+
+        val digestAlgorithm = digestAlgorithmFor(expectedDigest)
+        val digest = digestAlgorithm?.let { MessageDigest.getInstance(it) }
 
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
@@ -687,6 +775,7 @@ object ApkDownloadManager {
                         val read = input.read(buffer)
                         if (read == -1) break
                         output.write(buffer, 0, read)
+                        digest?.update(buffer, 0, read)
                         downloadedBytes += read
                         speedWindowBytes += read
 
@@ -728,6 +817,14 @@ object ApkDownloadManager {
                 return false
             }
 
+            if (digest != null) {
+                val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actual.equals(expectedDigest.trim(), ignoreCase = true)) {
+                    tmpFile.delete()
+                    throw IllegalStateException("安装包完整性校验失败")
+                }
+            }
+
             destFile.delete()
             if (!tmpFile.renameTo(destFile)) {
                 tmpFile.copyTo(destFile, overwrite = true)
@@ -735,6 +832,13 @@ object ApkDownloadManager {
             }
             return true
         }
+    }
+
+    private fun digestAlgorithmFor(expectedDigest: String): String? = when (expectedDigest.trim().length) {
+        32 -> "MD5"
+        40 -> "SHA-1"
+        64 -> "SHA-256"
+        else -> null
     }
 
     private fun expectedApkFileName(packageName: String, versionCode: Long): String {
@@ -747,15 +851,27 @@ object ApkDownloadManager {
         return File(updatesDir, expectedApkFileName(packageName, versionCode))
     }
 
-    private fun parseArchiveInfo(context: Context, file: File): PackageInfo? = runCatching {
+    private sealed interface ApkVerifyResult {
+        data class Valid(val info: PackageInfo) : ApkVerifyResult
+        data class Invalid(val reason: String) : ApkVerifyResult
+    }
+
+    private fun parseArchiveInfo(context: Context, file: File, withSignatures: Boolean = false): PackageInfo? = runCatching {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val flags = if (withSignatures) PackageManager.GET_SIGNING_CERTIFICATES.toLong() else 0L
             context.packageManager.getPackageArchiveInfo(
                 file.absolutePath,
-                PackageManager.PackageInfoFlags.of(0),
+                PackageManager.PackageInfoFlags.of(flags),
             )
         } else {
             @Suppress("DEPRECATION")
-            context.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+            val flags = when {
+                !withSignatures -> 0
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> PackageManager.GET_SIGNING_CERTIFICATES
+                else -> PackageManager.GET_SIGNATURES
+            }
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageArchiveInfo(file.absolutePath, flags)
         }
     }.getOrNull()
 
@@ -763,13 +879,61 @@ object ApkDownloadManager {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode
         else @Suppress("DEPRECATION") info.versionCode.toLong()
 
-    private fun parseAndVerifyApk(context: Context, file: File, expectedPackage: String): PackageInfo? {
-        val archive = parseArchiveInfo(context, file) ?: return null
+    private fun verifyApkFile(context: Context, file: File, expectedPackage: String): ApkVerifyResult {
+        val archive = parseArchiveInfo(context, file) ?: return ApkVerifyResult.Invalid("安装包校验失败")
         val archivePackage = archive.packageName.ifEmpty { archive.applicationInfo?.packageName.orEmpty() }
-        return if (archivePackage.isEmpty() || expectedPackage.isEmpty() || archivePackage == expectedPackage) {
-            archive
+        if (archivePackage.isNotEmpty() && expectedPackage.isNotEmpty() && archivePackage != expectedPackage) {
+            return ApkVerifyResult.Invalid("安装包与目标应用包名不匹配")
+        }
+        val targetPackage = expectedPackage.ifEmpty { archivePackage }
+        if (targetPackage.isNotEmpty()) {
+            val installedCerts = installedSigningCertSha256(context.packageManager, targetPackage)
+            if (installedCerts.isNotEmpty()) {
+                val signedArchive = parseArchiveInfo(context, file, withSignatures = true)
+                val archiveCerts = signedArchive?.let(::signingCertSha256).orEmpty()
+                if (archiveCerts.isNotEmpty() && installedCerts.intersect(archiveCerts).isEmpty()) {
+                    return ApkVerifyResult.Invalid("安装包签名与已安装版本不一致，无法覆盖安装")
+                }
+            }
+        }
+        return ApkVerifyResult.Valid(archive)
+    }
+
+    private fun installedSigningCertSha256(manager: PackageManager, packageName: String): Set<String> {
+        val info = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                manager.getPackageInfo(
+                    packageName,
+                    PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    PackageManager.GET_SIGNING_CERTIFICATES
+                } else {
+                    PackageManager.GET_SIGNATURES
+                }
+                @Suppress("DEPRECATION")
+                manager.getPackageInfo(packageName, flags)
+            }
+        }.getOrNull() ?: return emptySet()
+        return signingCertSha256(info)
+    }
+
+    private fun signingCertSha256(info: PackageInfo): Set<String> {
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo ?: return emptySet()
+            if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners
+            else signingInfo.signingCertificateHistory
         } else {
-            null
+            @Suppress("DEPRECATION")
+            info.signatures
+        } ?: return emptySet()
+
+        val md = MessageDigest.getInstance("SHA-256")
+        return signatures.mapNotNullTo(linkedSetOf()) { sig ->
+            val bytes = sig.toByteArray()
+            if (bytes.isEmpty()) null else md.digest(bytes).joinToString("") { "%02x".format(it) }
         }
     }
 

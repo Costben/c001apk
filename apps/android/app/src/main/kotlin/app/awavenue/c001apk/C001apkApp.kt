@@ -18,6 +18,7 @@ import app.awavenue.c001apk.data.SearchHistoryStore
 import app.awavenue.c001apk.data.SessionStore
 import app.awavenue.c001apk.data.UnreadStore
 import app.awavenue.c001apk.data.UpdateService
+import app.awavenue.c001apk.data.stores.StoreUpdateChecker
 import app.awavenue.c001apk.network.ApiClient
 import app.awavenue.c001apk.network.TwilightRulesClient
 import app.awavenue.c001apk.platform.ApkDownloadManager
@@ -45,6 +46,8 @@ class C001apkApp : Application(), SingletonImageLoader.Factory {
     lateinit var updates: UpdateService
         private set
     lateinit var githubSources: GitHubUpdateSourceStore
+        private set
+    lateinit var storeUpdates: StoreUpdateChecker
         private set
     lateinit var ignoredUpdates: IgnoredAppUpdateStore
         private set
@@ -92,6 +95,7 @@ class C001apkApp : Application(), SingletonImageLoader.Factory {
         unread = UnreadStore(this, repository, session)
         updates = UpdateService(settings, BuildConfig.VERSION_NAME, httpClient)
         githubSources = GitHubUpdateSourceStore(this, httpClient)
+        storeUpdates = StoreUpdateChecker(settings, httpClient)
         ignoredUpdates = IgnoredAppUpdateStore(this)
         ApkDownloadManager.init(this)
         MessageCheckWorker.schedule(this)

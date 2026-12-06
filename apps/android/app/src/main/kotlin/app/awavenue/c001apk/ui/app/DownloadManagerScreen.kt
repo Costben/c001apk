@@ -83,6 +83,7 @@ import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronBackward
 import io.github.suqi8.coui.kmp.icon.extended.FileDownloads
 import io.github.suqi8.coui.kmp.icon.extended.More
+import io.github.suqi8.coui.kmp.icon.extended.Store
 import io.github.suqi8.coui.kmp.overlay.OverlayAlertDialog
 import io.github.suqi8.coui.kmp.overlay.OverlayListPopup
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -110,6 +111,7 @@ fun DownloadManagerScreen() {
 
     var installedVersions by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var menuOpen by remember { mutableStateOf(false) }
+    var sourceSheetOpen by remember { mutableStateOf(false) }
     var confirmClearAll by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -161,6 +163,9 @@ fun DownloadManagerScreen() {
                         }
                     },
                     actions = {
+                        TopBarIconButton(onClick = rememberHapticClick { sourceSheetOpen = true }) {
+                            Icon(COUIIcons.Store, contentDescription = "选择更新源")
+                        }
                         if (entries.isNotEmpty()) {
                             Box {
                                 TopBarIconButton(onClick = rememberHapticClick { menuOpen = true }) {
@@ -267,7 +272,7 @@ fun DownloadManagerScreen() {
                                         }
 
                                         is ApkDownloadState.Failed -> {
-                                            if (entry.appId > 0 || entry.directUrl.isNotEmpty()) {
+                                            if (entry.appId > 0 || entry.directUrl.isNotEmpty() || entry.sourceLabel.isNotEmpty()) {
                                                 ApkDownloadManager.startOrToggle(
                                                     context = context,
                                                     repository = app.repository,
@@ -279,6 +284,8 @@ fun DownloadManagerScreen() {
                                                     versionName = entry.versionName,
                                                     logo = entry.logo,
                                                     directUrl = entry.directUrl,
+                                                    directHeaders = entry.directHeaders,
+                                                    expectedDigest = entry.expectedDigest,
                                                     sourceLabel = entry.sourceLabel,
                                                 )
                                             } else {
@@ -333,6 +340,27 @@ fun DownloadManagerScreen() {
                 }
             }
         }
+    }
+
+    if (sourceSheetOpen) {
+        val initialCoolapk = remember(sourceSheetOpen) { app.settings.coolapkUpdateSource }
+        val initialStores = remember(sourceSheetOpen) { app.settings.enabledStoreSources }
+        UpdateSourcePickerSheet(
+            coolapkEnabled = app.settings.coolapkUpdateSource,
+            enabledStores = app.settings.enabledStoreSources,
+            onToggleCoolapk = app.settings::updateCoolapkUpdateSource,
+            onToggleStore = app.settings::setStoreSourceEnabled,
+            onDismiss = {
+                sourceSheetOpen = false
+                if (app.settings.coolapkUpdateSource != initialCoolapk ||
+                    app.settings.enabledStoreSources != initialStores
+                ) {
+                    scope.launch {
+                        InstalledAppUpdateState.refreshIfNeeded(context, app.repository, force = true)
+                    }
+                }
+            },
+        )
     }
 
     if (confirmClearAll) {

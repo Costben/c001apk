@@ -60,6 +60,8 @@ import app.awavenue.c001apk.data.GitHubReleaseMatcher
 import app.awavenue.c001apk.data.GitHubUpdateSource
 import app.awavenue.c001apk.data.InAppUpdater
 import app.awavenue.c001apk.data.Protocol
+import app.awavenue.c001apk.data.stores.StorePackage
+import app.awavenue.c001apk.data.stores.StoreUpdate
 import app.awavenue.c001apk.model.Entity
 import app.awavenue.c001apk.network.ApiFailure
 import app.awavenue.c001apk.network.ApiFailureKind
@@ -67,6 +69,7 @@ import app.awavenue.c001apk.platform.ApkDownloadManager
 import app.awavenue.c001apk.platform.ApkDownloadState
 import app.awavenue.c001apk.platform.InstalledApp
 import app.awavenue.c001apk.platform.ObservePackageInstallEvents
+import app.awavenue.c001apk.platform.ResolvedApkDownload
 import app.awavenue.c001apk.platform.installedApp
 import app.awavenue.c001apk.ui.LocalApp
 import app.awavenue.c001apk.ui.common.AppBarTitleSize
@@ -217,6 +220,12 @@ fun ApkScreen(packageName: String) {
     var compose by remember { mutableStateOf(false) }
     var githubDialogOpen by remember { mutableStateOf(false) }
     var githubCheckNonce by remember { mutableIntStateOf(0) }
+    var storeMatches by remember(packageName) {
+        mutableStateOf(app.storeUpdates.cachedForPackage(packageName))
+    }
+    var selectedHeaderSourceId by remember(packageName) { mutableStateOf("coolapk") }
+    var sourceSheetOpen by remember { mutableStateOf(false) }
+    var headerStoreNonce by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(packageName) {
         if (!state.localLoaded) {
@@ -305,20 +314,108 @@ fun ApkScreen(packageName: String) {
     }
 
     val remoteVersionCode = detail?.long("apkversioncode") ?: 0L
-    val downloadState = ApkDownloadManager.stateOf(packageName, remoteVersionCode)
+    LaunchedEffect(packageName, detail != null, localApp?.versionCode, app.settings.enabledStoreSources, headerStoreNonce) {
+        if (detail == null) return@LaunchedEffect
+        if (app.settings.enabledStoreSources.isEmpty()) {
+            storeMatches = emptyList()
+            selectedHeaderSourceId = "coolapk"
+            return@LaunchedEffect
+        }
+        val local = localApp
+        storeMatches = app.storeUpdates.lookupPackage(
+            installed = StorePackage(
+                packageName = packageName,
+                versionCode = local?.versionCode ?: 0L,
+                versionName = local?.versionName.orEmpty(),
+            ),
+            force = headerStoreNonce > 0,
+        )
+        if (selectedHeaderSourceId != "coolapk" && storeMatches.none { it.source.id == selectedHeaderSourceId }) {
+            selectedHeaderSourceId = "coolapk"
+        }
+    }
+
+    val activeStoreMatch = storeMatches.firstOrNull { it.source.id == selectedHeaderSourceId }
+    val activeVersionCode = activeStoreMatch?.versionCode ?: remoteVersionCode
+    val downloadState = ApkDownloadManager.stateOf(packageName, activeVersionCode)
+    val headerSourceOptions = remember(detail, storeMatches, selectedHeaderSourceId) {
+        val current = detail
+        buildList {
+            if (current != null) {
+                val verName = current.string("apkversionname")
+                val verCode = current.string("apkversioncode")
+                val verText = if (verCode.isNotEmpty()) "$verName ($verCode)" else verName
+                val sizeText = current.string("apksize").takeIf { it.isNotEmpty() }
+                add(
+                    DownloadSourceOption(
+                        id = "coolapk",
+                        label = "酷安",
+                        versionSummary = listOfNotNull(verText.takeIf { it.isNotEmpty() }, sizeText).joinToString(" · "),
+                        selected = selectedHeaderSourceId == "coolapk",
+                    ),
+                )
+            }
+            storeMatches.forEach { match ->
+                val verText = if (match.versionName.isNotBlank()) {
+                    "${match.versionName} (${match.versionCode})"
+                } else {
+                    match.versionCode.toString()
+                }
+                val sizeText = match.sizeBytes.takeIf { it > 0L }?.let(InAppUpdater::formatBytes)
+                add(
+                    DownloadSourceOption(
+                        id = match.source.id,
+                        label = match.source.label,
+                        versionSummary = listOfNotNull(verText, sizeText).joinToString(" · "),
+                        selected = selectedHeaderSourceId == match.source.id,
+                    ),
+                )
+            }
+        }
+    }
 
     fun onDownloadClick() {
-        ApkDownloadManager.startOrToggle(
-            context = context,
-            repository = app.repository,
-            userAgent = app.settings.deviceParams.userAgent,
-            packageName = packageName,
-            appId = id.toIntOrNull() ?: 0,
-            versionCode = remoteVersionCode,
-            appName = appName,
-            versionName = detail?.string("apkversionname").orEmpty(),
-            logo = detail?.logo.orEmpty(),
-        )
+        val storeMatch = activeStoreMatch
+        if (storeMatch != null) {
+            val local = localApp
+            val localPkg = StorePackage(
+                packageName = packageName,
+                versionCode = local?.versionCode ?: 0L,
+                versionName = local?.versionName.orEmpty(),
+            )
+            ApkDownloadManager.startOrToggle(
+                context = context,
+                repository = app.repository,
+                userAgent = app.settings.deviceParams.userAgent,
+                packageName = packageName,
+                appId = 0,
+                versionCode = storeMatch.versionCode,
+                appName = appName.ifBlank { storeMatch.displayName },
+                versionName = storeMatch.versionName,
+                logo = detail?.logo.orEmpty().ifBlank { storeMatch.iconUrl },
+                sourceLabel = storeMatch.source.label,
+                resolveDownload = {
+                    val resolved = app.storeUpdates.resolveDownload(storeMatch, localPkg)
+                    ResolvedApkDownload(
+                        url = resolved.url,
+                        headers = resolved.headers,
+                        expectedDigest = resolved.expectedDigest,
+                    )
+                },
+            )
+        } else {
+            ApkDownloadManager.startOrToggle(
+                context = context,
+                repository = app.repository,
+                userAgent = app.settings.deviceParams.userAgent,
+                packageName = packageName,
+                appId = id.toIntOrNull() ?: 0,
+                versionCode = remoteVersionCode,
+                appName = appName,
+                versionName = detail?.string("apkversionname").orEmpty(),
+                logo = detail?.logo.orEmpty(),
+            )
+        }
     }
 
     Scaffold(
@@ -535,7 +632,10 @@ fun ApkScreen(packageName: String) {
                                 ApkHeader(
                                     app = current,
                                     localApp = localApp,
+                                    activeStoreMatch = activeStoreMatch,
                                     downloadState = downloadState,
+                                    sourceOptions = headerSourceOptions,
+                                    onSelectSource = { selectedHeaderSourceId = it },
                                     onOpenIcon = rememberHapticClick {
                                         navigator.push(Route.ImageView(listOf(current.logo)))
                                     },
@@ -602,6 +702,25 @@ fun ApkScreen(packageName: String) {
         )
     }
 
+    if (sourceSheetOpen) {
+        val initialStores = remember(sourceSheetOpen) { app.settings.enabledStoreSources }
+        UpdateSourcePickerSheet(
+            coolapkEnabled = app.settings.coolapkUpdateSource,
+            enabledStores = app.settings.enabledStoreSources,
+            onToggleCoolapk = app.settings::updateCoolapkUpdateSource,
+            onToggleStore = app.settings::setStoreSourceEnabled,
+            onDismiss = {
+                sourceSheetOpen = false
+                if (app.settings.enabledStoreSources != initialStores) {
+                    headerStoreNonce++
+                    scope.launch {
+                        InstalledAppUpdateState.refreshIfNeeded(context, app.repository, force = true)
+                    }
+                }
+            },
+        )
+    }
+
     if (githubDialogOpen && detail == null && localApp != null) {
         val existingSource = app.githubSources.sourceFor(packageName)
         GitHubSourceBindDialog(
@@ -644,6 +763,13 @@ private fun LocalApkFallback(
     }
     var checking by remember(app.packageName, source) { mutableStateOf(false) }
 
+    var storeCheckNonce by remember { mutableIntStateOf(0) }
+    var storeMatches by remember(app.packageName) {
+        mutableStateOf(container.storeUpdates.cachedForPackage(app.packageName))
+    }
+    var checkingStores by remember(app.packageName) { mutableStateOf(false) }
+    var selectedStoreId by remember(app.packageName) { mutableStateOf<String?>(null) }
+
     LaunchedEffect(source, githubCheckNonce, app.versionName) {
         if (source == null) {
             checkResult = null
@@ -653,6 +779,24 @@ private fun LocalApkFallback(
         checking = true
         checkResult = container.githubSources.checkApp(source, app.versionName)
         checking = false
+    }
+
+    LaunchedEffect(app.packageName, app.versionCode, storeCheckNonce, container.settings.enabledStoreSources) {
+        if (container.settings.enabledStoreSources.isEmpty()) {
+            storeMatches = emptyList()
+            checkingStores = false
+            return@LaunchedEffect
+        }
+        checkingStores = true
+        storeMatches = container.storeUpdates.lookupPackage(
+            installed = StorePackage(
+                packageName = app.packageName,
+                versionCode = app.versionCode,
+                versionName = app.versionName,
+            ),
+            force = storeCheckNonce > 0,
+        )
+        checkingStores = false
     }
 
     Column(
@@ -676,32 +820,34 @@ private fun LocalApkFallback(
                 Column(Modifier.weight(1f)) {
                     Text(
                         app.appName,
-                        style = COUITheme.textStyles.body1,
+                        fontSize = 17.5.sp,
                         fontWeight = FontWeight.Bold,
+                        color = COUITheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         app.packageName,
-                        style = COUITheme.textStyles.body2,
+                        style = COUITheme.textStyles.footnote1,
+                        color = COUITheme.colorScheme.onSurfaceVariantSummary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    Spacer(Modifier.height(1.dp))
                     Text(
-                        "版本: ${app.versionName}(${app.versionCode})",
-                        style = COUITheme.textStyles.body2,
+                        "v${app.versionName} (${app.versionCode})",
+                        style = COUITheme.textStyles.footnote2.copy(fontFeatureSettings = "tnum"),
+                        color = COUITheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.8f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    Spacer(Modifier.height(1.dp))
+                    val updateDateText = if (app.lastUpdateTime > 0) fromToday(app.lastUpdateTime / 1000) else "未知"
                     Text(
-                        "大小: ${Formatter.formatShortFileSize(context, app.apkSize)}",
-                        style = COUITheme.textStyles.body2,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        "更新时间: ${if (app.lastUpdateTime > 0) fromToday(app.lastUpdateTime / 1000) else "未知"}",
-                        style = COUITheme.textStyles.body2,
+                        "${Formatter.formatShortFileSize(context, app.apkSize)} · $updateDateText",
+                        style = COUITheme.textStyles.footnote2,
+                        color = COUITheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.8f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -719,7 +865,28 @@ private fun LocalApkFallback(
                 onRefresh = onRefreshGitHub,
                 onEdit = onOpenGitHubDialog,
             )
-        } else {
+        }
+        if (storeMatches.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            StoreSourceStatusCard(
+                installedApp = app,
+                matches = storeMatches,
+                selectedStoreId = selectedStoreId,
+                checking = checkingStores,
+                onSelectStore = { selectedStoreId = it },
+                onRefresh = { storeCheckNonce++ },
+                onBindGitHub = onOpenGitHubDialog,
+            )
+        } else if (source == null && checkingStores) {
+            Spacer(Modifier.height(28.dp))
+            InfiniteProgressIndicator()
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "正在查询第三方应用商店…",
+                style = COUITheme.textStyles.body2,
+                color = COUITheme.colorScheme.onSurfaceVariantSummary,
+            )
+        } else if (source == null) {
             Spacer(Modifier.height(28.dp))
             Text(
                 if (notListed) "酷安未收录该应用" else "无法获取酷安详情",
@@ -744,6 +911,180 @@ private fun LocalApkFallback(
                 text = "添加外部更新源",
                 onClick = rememberHapticClick(onClick = onOpenGitHubDialog),
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalCOUIApi::class)
+@Composable
+private fun StoreSourceStatusCard(
+    installedApp: InstalledApp,
+    matches: List<StoreUpdate>,
+    selectedStoreId: String?,
+    checking: Boolean,
+    onSelectStore: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onBindGitHub: () -> Unit,
+) {
+    val container = LocalApp.current
+    val context = LocalContext.current
+    val active = remember(matches, selectedStoreId) {
+        matches.firstOrNull { it.source.id == selectedStoreId } ?: matches.first()
+    }
+    val hasUpdate = active.versionCode > installedApp.versionCode
+    var notesExpanded by remember { mutableStateOf(false) }
+    val linkColor = COUITheme.colorScheme.primary
+    val notesText = remember(active.changeLog, linkColor) {
+        active.changeLog.takeIf { it.isNotBlank() }?.let { buildLinkedReleaseText(it, linkColor) }
+    }
+    val sourceOptions = remember(matches, active.source.id) {
+        matches.map { match ->
+            val verText = if (match.versionName.isNotBlank()) {
+                "${match.versionName} (${match.versionCode})"
+            } else {
+                match.versionCode.toString()
+            }
+            val sizeText = match.sizeBytes.takeIf { it > 0L }?.let(InAppUpdater::formatBytes)
+            DownloadSourceOption(
+                id = match.source.id,
+                label = match.source.label,
+                versionSummary = listOfNotNull(verText, sizeText).joinToString(" · "),
+                selected = match.source.id == active.source.id,
+            )
+        }
+    }
+    val swipeState = rememberSwipeRevealState()
+    val swipeActions = remember(onRefresh, onBindGitHub, checking) {
+        listOf(
+            SwipeRevealAction(
+                icon = COUIIcons.Add,
+                label = "GitHub",
+                description = "添加 GitHub 更新源",
+                onClick = onBindGitHub,
+            ),
+            SwipeRevealAction(
+                icon = COUIIcons.Refresh,
+                label = if (checking) "检查中" else "检查",
+                description = if (checking) "正在检查更新" else "刷新商店信息",
+                onClick = { if (!checking) onRefresh() },
+            ),
+        )
+    }
+
+    SwipeRevealBox(
+        actions = swipeActions,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        state = swipeState,
+        style = SwipeRevealDefaults.largeActionStyle(),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(12.dp).animateContentSize()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            "${active.source.label}应用商店",
+                            modifier = Modifier.weight(1f, fill = false),
+                            style = COUITheme.textStyles.body1,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val tagLabel = when {
+                            checking -> "检查中"
+                            hasUpdate -> "发现新版本"
+                            else -> "已是最新"
+                        }
+                        Box(
+                            Modifier
+                                .clip(rememberSquircleShape(6.dp))
+                                .background(
+                                    if (hasUpdate) COUITheme.colorScheme.primary.copy(alpha = 0.14f)
+                                    else COUITheme.colorScheme.secondaryContainer,
+                                )
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                        ) {
+                            Text(
+                                tagLabel,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (hasUpdate) COUITheme.colorScheme.primary
+                                else COUITheme.colorScheme.onSurfaceVariantSummary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    val verText = if (active.versionName.isNotBlank()) {
+                        "${active.versionName} (${active.versionCode})"
+                    } else {
+                        active.versionCode.toString()
+                    }
+                    val subtitle = buildString {
+                        append("最新: $verText")
+                        if (active.sizeBytes > 0L) {
+                            append(" · ${InAppUpdater.formatBytes(active.sizeBytes)}")
+                        }
+                    }
+                    Text(
+                        subtitle,
+                        style = COUITheme.textStyles.body2,
+                        color = COUITheme.colorScheme.onSurfaceVariantSummary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Spacer(Modifier.width(8.dp))
+                val dlState = ApkDownloadManager.stateOf(installedApp.packageName, active.versionCode)
+                SplitApkDownloadPill(
+                    state = dlState,
+                    idleText = if (hasUpdate) "更新" else "下载",
+                    options = sourceOptions,
+                    onSelectSource = onSelectStore,
+                    onClick = {
+                        val localPkg = StorePackage(
+                            packageName = installedApp.packageName,
+                            versionCode = installedApp.versionCode,
+                            versionName = installedApp.versionName,
+                        )
+                        ApkDownloadManager.startOrToggle(
+                            context = context,
+                            repository = container.repository,
+                            userAgent = container.settings.deviceParams.userAgent,
+                            packageName = installedApp.packageName,
+                            appId = 0,
+                            versionCode = active.versionCode,
+                            appName = installedApp.appName.ifBlank { active.displayName },
+                            versionName = active.versionName,
+                            logo = active.iconUrl,
+                            sourceLabel = active.source.label,
+                            resolveDownload = {
+                                val resolved = container.storeUpdates.resolveDownload(active, localPkg)
+                                ResolvedApkDownload(
+                                    url = resolved.url,
+                                    headers = resolved.headers,
+                                    expectedDigest = resolved.expectedDigest,
+                                )
+                            },
+                        )
+                    },
+                )
+            }
+
+            if (notesText != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    notesText,
+                    modifier = Modifier.fillMaxWidth().clickable { notesExpanded = !notesExpanded },
+                    style = COUITheme.textStyles.body2,
+                    color = COUITheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = if (notesExpanded) Int.MAX_VALUE else 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -1008,63 +1349,97 @@ internal fun Entity.hasNewerVersionThan(localApp: InstalledApp?): Boolean {
 private fun ApkHeader(
     app: Entity,
     localApp: InstalledApp?,
+    activeStoreMatch: StoreUpdate?,
     downloadState: ApkDownloadState,
+    sourceOptions: List<DownloadSourceOption>,
+    onSelectSource: (String) -> Unit,
     onOpenIcon: () -> Unit,
     onDownload: () -> Unit,
 ) {
-    val hasUpdate = app.hasNewerVersionThan(localApp)
-    val remoteVersion = "${app.string("apkversionname")}(${app.string("apkversioncode")})"
-    val versionLine = if (hasUpdate && localApp != null) {
+    val activeVersionCode = activeStoreMatch?.versionCode ?: (app.long("apkversioncode") ?: 0L)
+    val hasUpdate = localApp != null && activeVersionCode > localApp.versionCode
+    val remoteVersion = if (activeStoreMatch != null) {
+        "${activeStoreMatch.versionName}(${activeStoreMatch.versionCode})"
+    } else {
+        "${app.string("apkversionname")}(${app.string("apkversioncode")})"
+    }
+    val versionLine = if (hasUpdate) {
         "版本: ${localApp.versionName}(${localApp.versionCode}) > $remoteVersion"
     } else {
         "版本: $remoteVersion"
     }
+    val sizeText = activeStoreMatch?.sizeBytes?.takeIf { it > 0L }?.let(InAppUpdater::formatBytes)
+        ?: app.string("apksize")
     Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp), insideMargin = PaddingValues(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             NetworkImage(
                 app.logo,
                 Modifier
-                    .size(80.dp)
-                    .imageOrigin(app.logo, 18.dp)
-                    .clip(rememberSquircleShape(18.dp))
+                    .size(72.dp)
+                    .imageOrigin(app.logo, 17.dp)
+                    .clip(rememberSquircleShape(17.dp))
                     .clickable(onClick = onOpenIcon),
                 contentDescription = app.title,
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(
-                    app.title,
-                    style = COUITheme.textStyles.body1,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    versionLine,
-                    style = COUITheme.textStyles.body2,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        app.title,
+                        modifier = Modifier.weight(1f, fill = false),
+                        fontSize = 17.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = COUITheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (activeStoreMatch != null) {
+                        Box(
+                            Modifier
+                                .clip(rememberSquircleShape(6.dp))
+                                .background(COUITheme.colorScheme.primary.copy(alpha = 0.14f))
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                        ) {
+                            Text(
+                                activeStoreMatch.source.label,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = COUITheme.colorScheme.primary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "大小: ${app.string("apksize")}",
-                            style = COUITheme.textStyles.body2,
+                            versionLine,
+                            style = COUITheme.textStyles.footnote1.copy(fontFeatureSettings = "tnum"),
+                            color = COUITheme.colorScheme.onSurfaceVariantSummary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        Spacer(Modifier.height(1.dp))
+                        val updateDateText = app.long("lastupdate")?.let { fromToday(it) } ?: "未知"
                         Text(
-                            "更新时间: ${app.long("lastupdate")?.let { fromToday(it) } ?: "未知"}",
-                            style = COUITheme.textStyles.body2,
+                            listOfNotNull(sizeText.takeIf { it.isNotEmpty() }, updateDateText).joinToString(" · "),
+                            style = COUITheme.textStyles.footnote2,
+                            color = COUITheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.8f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                     if (app.entityType == "apk") {
                         Spacer(Modifier.width(8.dp))
-                        ApkDownloadPill(
+                        SplitApkDownloadPill(
                             state = downloadState,
                             idleText = if (hasUpdate) "更新" else "下载",
+                            options = sourceOptions,
+                            onSelectSource = onSelectSource,
                             onClick = onDownload,
                         )
                     }

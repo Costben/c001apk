@@ -74,3 +74,16 @@ SDK 接入回调另核对 [网易易盾官方示例](https://github.com/yidun/ca
 [suqi8/coui](https://github.com/suqi8/coui) 与 [compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix)，
 均采用 Apache-2.0，许可证与 NOTICE 随子模块保存在 `third_party/coui17/LICENSE`、`third_party/coui17/NOTICE`。
 `ui/common/Icons.kt` 中点赞、评论图标的路径数据取自 Material Icons（Apache-2.0）。
+
+2026-12-06，`apps/android/app/src/main/kotlin/app/awavenue/c001apk/data/stores/`
+中的小米应用商店与豌豆荚匿名批量更新检查及下载解析协议实现（`XiaomiSigner.kt`、
+`XiaomiStoreClient.kt`、`WandoujiaM90.kt`、`WandoujiaStoreClient.kt`）参考并移植自
+[HSSkyBoy/AppMarket](https://github.com/HSSkyBoy/AppMarket)，来源提交
+`0f1d76b49812ac7ccfa7fdca011793015abc9db4`，参考文件：
+`data/src/commonMain/kotlin/top/app/market/data/remote/xiaomi/XiaomiSigner.kt`、
+`XiaomiUrl.kt`、`XiaomiClient.kt`、`XiaomiApi.kt`、`UpdateInfoProtocol.kt`，以及
+`data/src/commonMain/kotlin/top/app/market/data/remote/wandoujia/WandoujiaM90.kt`、
+`WandoujiaSigner.kt`、`WandoujiaApi.kt`。
+原项目采用 Apache-2.0 授权，完整许可证见 [AppMarket Apache-2.0](licenses/AppMarket-Apache-2.0.txt)。
+本项目在移植时改用既有 OkHttp + kotlinx.serialization 网络与存储结构，未引入原项目的
+KMP / Ktor / Koin 框架与 UI 层，并在下载与更新页聚合逻辑中做了独立集成。

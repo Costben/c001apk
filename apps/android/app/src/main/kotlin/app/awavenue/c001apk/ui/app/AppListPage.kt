@@ -27,8 +27,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.awavenue.c001apk.platform.InstalledApp
 import app.awavenue.c001apk.platform.installedApps
 import app.awavenue.c001apk.ui.common.AppPullToRefresh
@@ -250,7 +252,7 @@ private fun AppRowItem(
         cardListPosition = cardListPosition,
         showDivider = true,
         centerStartAction = true,
-        insideMargin = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+        insideMargin = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
         startAction = if (icon != null) {
             {
                 Image(
@@ -276,30 +278,26 @@ private fun AppRowItem(
         Text(
             text = row.app.appName,
             style = COUITheme.textStyles.headline1,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.SemiBold,
             color = COUITheme.colorScheme.onSurface,
         )
-        if (row.app.versionName.isNotEmpty()) {
-            Spacer(Modifier.height(4.dp))
-            Box(
-                modifier = Modifier
-                    .clip(rememberSquircleShape(6.dp))
-                    .background(COUITheme.colorScheme.secondaryContainer)
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
-            ) {
-                Text(
-                    text = "v${row.app.versionName}",
-                    style = COUITheme.textStyles.footnote1.copy(fontFeatureSettings = "tnum"),
-                    color = COUITheme.colorScheme.onSurfaceVariantSummary,
-                )
-            }
-        }
-        Spacer(Modifier.height(3.dp))
+        Spacer(Modifier.height(2.dp))
         Text(
             text = row.app.packageName,
-            style = COUITheme.textStyles.footnote2,
+            style = COUITheme.textStyles.footnote1,
             color = COUITheme.colorScheme.onSurfaceVariantSummary,
         )
+        if (row.app.versionName.isNotEmpty()) {
+            Spacer(Modifier.height(1.dp))
+            Text(
+                text = "v${row.app.versionName}",
+                style = COUITheme.textStyles.footnote2.copy(
+                    fontSize = 11.5.sp,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = COUITheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.78f),
+            )
+        }
     }
 }
 
