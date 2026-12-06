@@ -218,11 +218,11 @@ fun DownloadManagerScreen() {
                 Box(
                     Modifier
                         .fillMaxSize()
+                        .glassSource(backdrop)
                         .padding(
                             top = innerPadding.calculateTopPadding(),
                             bottom = innerPadding.calculateBottomPadding(),
-                        )
-                        .glassSource(backdrop),
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     EmptyState(

@@ -173,8 +173,8 @@ fun BlacklistScreen(type: BlacklistType) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .padding(top = innerPadding.calculateTopPadding(), bottom = innerPadding.calculateBottomPadding())
-                    .glassSource(backdrop),
+                    .glassSource(backdrop)
+                    .padding(top = innerPadding.calculateTopPadding(), bottom = innerPadding.calculateBottomPadding()),
                 contentAlignment = Alignment.Center,
             ) {
                 Text("暂无内容", color = COUITheme.colorScheme.onSurfaceVariantSummary)

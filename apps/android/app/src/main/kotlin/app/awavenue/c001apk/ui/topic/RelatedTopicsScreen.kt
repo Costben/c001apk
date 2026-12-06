@@ -1,6 +1,9 @@
 package app.awavenue.c001apk.ui.topic
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import app.awavenue.c001apk.ui.common.glassSource
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -60,14 +63,16 @@ fun RelatedTopicsScreen(url: String) {
         },
     ) { innerPadding ->
         CompositionLocalProvider(LocalBackdrop provides backdrop) {
-            FeedList(
-                viewModel = viewModel,
-                scrollBehavior = scrollBehavior,
-                contentPadding = PaddingValues(
-                    top = innerPadding.calculateTopPadding() + 12.dp,
-                    bottom = innerPadding.calculateBottomPadding() + 12.dp,
-                ),
-            )
+            Box(Modifier.fillMaxSize().glassSource(backdrop)) {
+                FeedList(
+                    viewModel = viewModel,
+                    scrollBehavior = scrollBehavior,
+                    contentPadding = PaddingValues(
+                        top = innerPadding.calculateTopPadding() + 12.dp,
+                        bottom = innerPadding.calculateBottomPadding() + 12.dp,
+                    ),
+                )
+            }
         }
     }
 }

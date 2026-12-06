@@ -133,11 +133,11 @@ fun DraftsScreen() {
                 Box(
                     Modifier
                         .fillMaxSize()
+                        .glassSource(backdrop)
                         .padding(
                             top = innerPadding.calculateTopPadding(),
                             bottom = innerPadding.calculateBottomPadding(),
-                        )
-                        .glassSource(backdrop),
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text("暂无草稿", color = COUITheme.colorScheme.onSurfaceVariantSummary)

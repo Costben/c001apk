@@ -232,38 +232,38 @@ fun ChatScreen(ukey: String, uid: String, username: String) {
             }
         },
     ) { innerPadding ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                // The composer rides on whichever is taller, so it clears the keyboard while it is
-                // up and the navigation bar while it is down.
-                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-                .padding(top = innerPadding.calculateTopPadding()),
-        ) {
-            Box(Modifier.weight(1f)) {
-                when (val status = viewModel.status) {
-                    ListStatus.Loading -> CenterBox { InfiniteProgressIndicator() }
+        Box(Modifier.fillMaxSize().glassSource(backdrop)) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    // The composer rides on whichever is taller, so it clears the keyboard while it is
+                    // up and the navigation bar while it is down.
+                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+                    .padding(top = innerPadding.calculateTopPadding()),
+            ) {
+                Box(Modifier.weight(1f)) {
+                    when (val status = viewModel.status) {
+                        ListStatus.Loading -> CenterBox { InfiniteProgressIndicator() }
 
-                    ListStatus.Empty -> CenterBox {
-                        EmptyState(title = "暂无内容", actionText = "刷新", onActionClick = viewModel::refresh)
-                    }
+                        ListStatus.Empty -> CenterBox {
+                            EmptyState(title = "暂无内容", actionText = "刷新", onActionClick = viewModel::refresh)
+                        }
 
-                    is ListStatus.Error -> CenterBox {
-                        EmptyState(
-                            title = "加载失败",
-                            subtitle = status.message,
-                            actionText = "重试",
-                            onActionClick = viewModel::refresh,
-                        )
-                    }
+                        is ListStatus.Error -> CenterBox {
+                            EmptyState(
+                                title = "加载失败",
+                                subtitle = status.message,
+                                actionText = "重试",
+                                onActionClick = viewModel::refresh,
+                            )
+                        }
 
-                    ListStatus.Content -> LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .glassSource(backdrop)
-                            .overScrollVertical()
-                            .nestedScroll(scrollBehavior.nestedScrollConnection),
+                        ListStatus.Content -> LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .overScrollVertical()
+                                .nestedScroll(scrollBehavior.nestedScrollConnection),
                         contentPadding = PaddingValues(vertical = 12.dp),
                         reverseLayout = true,
                     ) {
@@ -358,6 +358,7 @@ fun ChatScreen(ukey: String, uid: String, username: String) {
                     },
                 )
             }
+        }
         }
     }
 

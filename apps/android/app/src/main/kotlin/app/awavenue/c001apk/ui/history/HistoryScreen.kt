@@ -214,37 +214,39 @@ fun HistoryScreen(type: HistoryType) {
             LocalFeedListState provides listState,
         ) {
             if (cloudMode) {
-                CloudHistoryList(
-                    items = cloudItems,
-                    loading = cloudLoading && cloudItems.isEmpty(),
-                    refreshing = cloudRefreshing,
-                    failure = cloudFailure,
-                    loggedIn = app.session.isLogin,
-                    listState = listState,
-                    scrollBehavior = scrollBehavior,
-                    contentPadding = PaddingValues(
-                        start = 10.dp,
-                        top = innerPadding.calculateTopPadding() + 10.dp,
-                        end = 10.dp,
-                        bottom = innerPadding.calculateBottomPadding() + 10.dp,
-                    ),
-                    onRefresh = {
-                        cloudRefreshing = true
-                        scope.launch { loadCloud(reset = true) }
-                    },
-                    onRetry = { scope.launch { loadCloud(reset = true) } },
-                    onOpen = { entry ->
-                        if (!openCoolapkLink(context, navigator, entry.url, entry.title, app.settings.openInBrowser)) {
-                            navigator.push(Route.Web(entry.url))
-                        }
-                    },
-                )
+                Box(Modifier.fillMaxSize().glassSource(backdrop)) {
+                    CloudHistoryList(
+                        items = cloudItems,
+                        loading = cloudLoading && cloudItems.isEmpty(),
+                        refreshing = cloudRefreshing,
+                        failure = cloudFailure,
+                        loggedIn = app.session.isLogin,
+                        listState = listState,
+                        scrollBehavior = scrollBehavior,
+                        contentPadding = PaddingValues(
+                            start = 10.dp,
+                            top = innerPadding.calculateTopPadding() + 10.dp,
+                            end = 10.dp,
+                            bottom = innerPadding.calculateBottomPadding() + 10.dp,
+                        ),
+                        onRefresh = {
+                            cloudRefreshing = true
+                            scope.launch { loadCloud(reset = true) }
+                        },
+                        onRetry = { scope.launch { loadCloud(reset = true) } },
+                        onOpen = { entry ->
+                            if (!openCoolapkLink(context, navigator, entry.url, entry.title, app.settings.openInBrowser)) {
+                                navigator.push(Route.Web(entry.url))
+                            }
+                        },
+                    )
+                }
             } else if (entries.isEmpty()) {
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .padding(top = innerPadding.calculateTopPadding(), bottom = innerPadding.calculateBottomPadding())
-                        .glassSource(backdrop),
+                        .glassSource(backdrop)
+                        .padding(top = innerPadding.calculateTopPadding(), bottom = innerPadding.calculateBottomPadding()),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text("暂无内容", color = COUITheme.colorScheme.onSurfaceVariantSummary)

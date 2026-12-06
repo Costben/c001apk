@@ -1,5 +1,6 @@
 package app.awavenue.c001apk.ui.ffflist
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -134,13 +135,15 @@ fun FFFListScreen(type: FFFListType, uid: String?, id: String?, title: String?) 
                 bottom = innerPadding.calculateBottomPadding() + 12.dp,
             )
             if (tabs == null) {
-                FFFContent(
-                    type = type,
-                    uid = listUid,
-                    id = id,
-                    scrollBehavior = scrollBehavior,
-                    contentPadding = contentPadding,
-                )
+                Box(Modifier.fillMaxSize().glassSource(backdrop)) {
+                    FFFContent(
+                        type = type,
+                        uid = listUid,
+                        id = id,
+                        scrollBehavior = scrollBehavior,
+                        contentPadding = contentPadding,
+                    )
+                }
             } else {
                 HorizontalPager(
                     state = pagerState,
