@@ -98,12 +98,6 @@ private val UI_UPSTREAMS = listOf(
         status = "Apache-2.0",
         url = "https://github.com/compose-miuix-ui/miuix",
     ),
-    AboutRef(
-        title = "Material Icons",
-        summary = "组件库未提供的图标路径数据",
-        status = "Apache-2.0",
-        url = "https://fonts.google.com/icons",
-    ),
 )
 
 private val PROJECT_REFERENCES = listOf(
@@ -136,6 +130,12 @@ private val PROJECT_REFERENCES = listOf(
         summary = "bggRGjQaUbCoE/PiliPlus · 启动器图标取色、设置分类与更新弹窗参考",
         status = "GPL-3.0",
         url = "https://github.com/bggRGjQaUbCoE/PiliPlus",
+    ),
+    AboutRef(
+        title = "AppMarket",
+        summary = "HSSkyBoy/AppMarket · 多应用商店与 F-Droid 更新检查及下载协议参考",
+        status = "Apache-2.0",
+        url = "https://github.com/HSSkyBoy/AppMarket",
     ),
 )
 

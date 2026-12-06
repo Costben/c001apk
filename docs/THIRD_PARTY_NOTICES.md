@@ -73,7 +73,6 @@ SDK 接入回调另核对 [网易易盾官方示例](https://github.com/yidun/ca
 以 git submodule 形式位于 `third_party/coui17/`，其上游为
 [suqi8/coui](https://github.com/suqi8/coui) 与 [compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix)，
 均采用 Apache-2.0，许可证与 NOTICE 随子模块保存在 `third_party/coui17/LICENSE`、`third_party/coui17/NOTICE`。
-`ui/common/Icons.kt` 中点赞、评论图标的路径数据取自 Material Icons（Apache-2.0）。
 
 2026-12-06，`apps/android/app/src/main/kotlin/app/awavenue/c001apk/data/stores/`
 中的小米应用商店、豌豆荚、F-Droid/IzzyOnDroid 索引、vivo 应用商店、OPPO 软件商店、华为应用市场、
