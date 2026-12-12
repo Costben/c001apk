@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import app.awavenue.c001apk.C001apkApp
 import app.awavenue.c001apk.data.CoolapkRepository
 import app.awavenue.c001apk.data.InAppUpdater
 import app.awavenue.c001apk.ui.common.toast
@@ -521,7 +522,16 @@ object ApkDownloadManager {
             try {
                 // Reuse an already downloaded, verified APK of the exact same package & version.
                 val cachedCheck = withContext(ioDispatcher) {
-                    if (apkFile.exists() && apkFile.length() > 0L) verifyApkFile(appContext, apkFile, packageName) else null
+                    if (apkFile.exists() && apkFile.length() > 0L) {
+                        verifyApkFile(
+                            appContext,
+                            apkFile,
+                            packageName,
+                            ignoreSignature = ignoreSignatureVerification(appContext),
+                        )
+                    } else {
+                        null
+                    }
                 }
                 ensureActive()
                 if (jobs[packageName] !== job) return@launch
@@ -630,7 +640,14 @@ object ApkDownloadManager {
                     return@launch
                 }
 
-                val verification = withContext(ioDispatcher) { verifyApkFile(appContext, apkFile, packageName) }
+                val verification = withContext(ioDispatcher) {
+                    verifyApkFile(
+                        appContext,
+                        apkFile,
+                        packageName,
+                        ignoreSignature = ignoreSignatureVerification(appContext),
+                    )
+                }
                 ensureActive()
                 if (jobs[packageName] !== job) return@launch
                 when (verification) {
@@ -1020,14 +1037,24 @@ object ApkDownloadManager {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode
         else @Suppress("DEPRECATION") info.versionCode.toLong()
 
-    private fun verifyApkFile(context: Context, file: File, expectedPackage: String): ApkVerifyResult {
+    /**
+     * When [ignoreSignature] is on, an APK signed with a different certificate than the installed
+     * app is kept and handed to the installer instead of being deleted; the package-name check
+     * still applies so a mislabeled download never reaches the installer.
+     */
+    private fun verifyApkFile(
+        context: Context,
+        file: File,
+        expectedPackage: String,
+        ignoreSignature: Boolean = false,
+    ): ApkVerifyResult {
         val archive = parseArchiveInfo(context, file) ?: return ApkVerifyResult.Invalid("安装包校验失败")
         val archivePackage = archive.packageName.ifEmpty { archive.applicationInfo?.packageName.orEmpty() }
         if (archivePackage.isNotEmpty() && expectedPackage.isNotEmpty() && archivePackage != expectedPackage) {
             return ApkVerifyResult.Invalid("安装包与目标应用包名不匹配")
         }
         val targetPackage = expectedPackage.ifEmpty { archivePackage }
-        if (targetPackage.isNotEmpty()) {
+        if (!ignoreSignature && targetPackage.isNotEmpty()) {
             val installedCerts = installedSigningCertSha256(context.packageManager, targetPackage)
             if (installedCerts.isNotEmpty()) {
                 val signedArchive = parseArchiveInfo(context, file, withSignatures = true)
@@ -1062,6 +1089,10 @@ object ApkDownloadManager {
             }
         }
     }
+
+    /** Reads the live 忽略签名验证 preference, defaulting to off for any non-app context. */
+    private fun ignoreSignatureVerification(context: Context): Boolean =
+        (context.applicationContext as? C001apkApp)?.settings?.ignoreSignatureVerification ?: false
 
     private fun launchInstaller(context: Context, file: File) {
         runCatching {

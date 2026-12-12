@@ -208,6 +208,15 @@ class AppSettings(context: Context) {
     var shizukuInstall by mutableStateOf(prefs.getBoolean(KEY_SHIZUKU_INSTALL, false))
         private set
 
+    /**
+     * Whether a downloaded APK whose signing certificate differs from the installed app skips the
+     * signature check, keeps the file, and goes straight to the installer.
+     */
+    var ignoreSignatureVerification by mutableStateOf(
+        prefs.getBoolean(KEY_IGNORE_SIGNATURE_VERIFICATION, false),
+    )
+        private set
+
     var showMineDrafts by mutableStateOf(prefs.getBoolean(KEY_SHOW_MINE_DRAFTS, true))
         private set
 
@@ -351,6 +360,11 @@ class AppSettings(context: Context) {
     fun updateShizukuInstall(value: Boolean) =
         put { putBoolean(KEY_SHIZUKU_INSTALL, value) }.also { shizukuInstall = value }
 
+    fun updateIgnoreSignatureVerification(value: Boolean) =
+        put { putBoolean(KEY_IGNORE_SIGNATURE_VERIFICATION, value) }.also {
+            ignoreSignatureVerification = value
+        }
+
     fun updateShowMineDrafts(value: Boolean) =
         put { putBoolean(KEY_SHOW_MINE_DRAFTS, value) }.also { showMineDrafts = value }
 
@@ -461,6 +475,7 @@ class AppSettings(context: Context) {
         inAppUpdate = prefs.getBoolean(KEY_IN_APP_UPDATE, true)
         preferredInstallerPackage = prefs.getString(KEY_PREFERRED_INSTALLER_PACKAGE, "").orEmpty()
         shizukuInstall = prefs.getBoolean(KEY_SHIZUKU_INSTALL, false)
+        ignoreSignatureVerification = prefs.getBoolean(KEY_IGNORE_SIGNATURE_VERIFICATION, false)
         showMineDrafts = prefs.getBoolean(KEY_SHOW_MINE_DRAFTS, true)
         showMineFollow = prefs.getBoolean(KEY_SHOW_MINE_FOLLOW, true)
         skippedAppUpdateVersion = prefs.getString(KEY_SKIPPED_APP_UPDATE, "").orEmpty()
@@ -605,6 +620,7 @@ class AppSettings(context: Context) {
         const val KEY_IN_APP_UPDATE = "inAppUpdate"
         const val KEY_PREFERRED_INSTALLER_PACKAGE = "preferredInstallerPackage"
         const val KEY_SHIZUKU_INSTALL = "shizukuInstall"
+        const val KEY_IGNORE_SIGNATURE_VERIFICATION = "ignoreSignatureVerification"
         const val KEY_SHOW_MINE_DRAFTS = "showMineDrafts"
         const val KEY_SHOW_MINE_FOLLOW = "showMineFollow"
         const val KEY_SKIPPED_APP_UPDATE = "skippedAppUpdateVersion"

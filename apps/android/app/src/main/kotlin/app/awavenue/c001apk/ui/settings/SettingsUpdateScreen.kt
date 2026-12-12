@@ -154,6 +154,13 @@ fun SettingsUpdateScreen() {
                     },
                     cardListPosition = CardListPosition.Head,
                 )
+                SwitchPreference(
+                    title = "忽略签名验证",
+                    summary = "下载的安装包签名与已安装版本不一致时仍直接调起安装器，不再删除安装包",
+                    checked = settings.ignoreSignatureVerification,
+                    onCheckedChange = settings::updateIgnoreSignatureVerification,
+                    cardListPosition = CardListPosition.Middle,
+                )
                 val serviceName = if (isSui) "Sui" else "Shizuku"
                 SwitchPreference(
                     title = "通过 Shizuku / Sui 静默安装",

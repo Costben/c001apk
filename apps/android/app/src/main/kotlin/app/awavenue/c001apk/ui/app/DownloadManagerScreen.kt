@@ -48,6 +48,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -76,6 +77,7 @@ import app.awavenue.c001apk.ui.nav.Route
 import app.awavenue.c001apk.ui.nav.rememberPageListState
 import app.awavenue.c001apk.ui.nav.rememberPageScrollBehavior
 import io.github.suqi8.coui.kmp.basic.BindScrollToTop
+import io.github.suqi8.coui.kmp.basic.Checkbox
 import io.github.suqi8.coui.kmp.basic.DropdownImpl
 import io.github.suqi8.coui.kmp.basic.DropdownItem
 import io.github.suqi8.coui.kmp.basic.EmptyState
@@ -120,6 +122,7 @@ private data class DownloadMenuItem(
     val label: String,
     val enabled: Boolean = true,
     val alert: Boolean = false,
+    val indicator: (@Composable () -> Unit)? = null,
     val onClick: () -> Unit,
 )
 
@@ -253,6 +256,27 @@ fun DownloadManagerScreen() {
                             ) {
                                 ListPopupColumn {
                                     val items = buildList {
+                                        add(
+                                            DownloadMenuItem(
+                                                label = "忽略签名验证",
+                                                indicator = {
+                                                    Checkbox(
+                                                        state = if (app.settings.ignoreSignatureVerification) {
+                                                            ToggleableState.On
+                                                        } else {
+                                                            ToggleableState.Off
+                                                        },
+                                                        onClick = null,
+                                                    )
+                                                },
+                                            ) {
+                                                val enabled = !app.settings.ignoreSignatureVerification
+                                                app.settings.updateIgnoreSignatureVerification(enabled)
+                                                context.toast(
+                                                    if (enabled) "已开启忽略签名验证" else "已关闭忽略签名验证",
+                                                )
+                                            },
+                                        )
                                         if (hasInstalledReady) {
                                             add(
                                                 DownloadMenuItem("清理已安装安装包") {
@@ -286,6 +310,7 @@ fun DownloadManagerScreen() {
                                             ),
                                             optionSize = items.size,
                                             isSelected = false,
+                                            indicator = menuItem.indicator,
                                             index = index,
                                             enabled = menuItem.enabled,
                                             groupKey = "download-manager-menu",
