@@ -33,14 +33,17 @@ import app.awavenue.c001apk.ui.common.imageSize
 import app.awavenue.c001apk.ui.common.isGifUrl
 import app.awavenue.c001apk.ui.common.rememberHapticClick
 import app.awavenue.c001apk.ui.common.rememberLinkOpener
-import app.awavenue.c001apk.ui.common.rememberSquircleShape
 import app.awavenue.c001apk.ui.common.thumbnail
+import io.github.suqi8.coui.kmp.squircle.squircleSurface
 import app.awavenue.c001apk.ui.feed.LiveBadge
-import app.awavenue.c001apk.ui.feed.MediaCornerBadge
+import app.awavenue.c001apk.ui.feed.MediaCornerBadges
 import app.awavenue.c001apk.ui.feed.SingleLiveBadgeInset
 import app.awavenue.c001apk.ui.image.LocalImageOrigins
 import app.awavenue.c001apk.ui.image.imageOrigin
+import app.awavenue.c001apk.ui.image.isHdrBitmap
+import app.awavenue.c001apk.ui.image.isHdrImageUrl
 import app.awavenue.c001apk.ui.image.isLongImageAspect
+import coil3.BitmapImage
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.Route
 import app.awavenue.c001apk.ui.text.FeedText
@@ -132,8 +135,7 @@ fun ArticleBody(
                 modifier
                     .padding(horizontal = 16.dp)
                     .fillMaxWidth()
-                    .clip(rememberSquircleShape(ImageCornerRadius))
-                    .background(COUITheme.colorScheme.surfaceContainer)
+                    .squircleSurface(COUITheme.colorScheme.surfaceContainer, ImageCornerRadius)
                     .clickable(onClick = rememberHapticClick { openLink(article.url, article.title) })
                     .padding(10.dp),
             ) {
@@ -159,18 +161,22 @@ private fun ArticleImage(article: FeedArticle, images: List<String>, modifier: M
         val isLive = url.isLivePhotoUrl()
         val isGif = isGifUrl(url)
         val isLong = isLongImageAspect(aspect)
+        val isHdrUrl = url.isHdrImageUrl()
+        var decodedHdr by remember(url) { mutableStateOf(false) }
+        val isHdr = isHdrUrl || decodedHdr
         val model = if (isLive || isGif) url else thumbnail(url)
-        val badge = when {
-            isGif -> "GIF"
-            isLong -> "长图"
-            else -> null
+        val badges = buildList {
+            if (isHdr) add("HDR")
+            when {
+                isGif -> add("GIF")
+                isLong -> add("长图")
+            }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
                 Modifier
                     .size(imageWidth, imageHeight)
                     .imageOrigin(url, ImageCornerRadius, aspect = aspect, model = model)
-                    .clip(rememberSquircleShape(ImageCornerRadius))
                     .clickable(
                         onClick = rememberHapticClick {
                             navigator.push(Route.ImageView(images, images.indexOf(url).coerceAtLeast(0)))
@@ -182,8 +188,12 @@ private fun ArticleImage(article: FeedArticle, images: List<String>, modifier: M
                     modifier = Modifier.fillMaxSize(),
                     contentScale = if (isLong) ContentScale.Crop else ContentScale.FillBounds,
                     alignment = if (isLong) Alignment.TopCenter else Alignment.Center,
+                    cornerRadius = ImageCornerRadius,
                     onSuccess = { state ->
                         origins.putCacheKey(url, state.result.memoryCacheKey)
+                        if (!isHdrUrl && (state.result.image as? BitmapImage)?.bitmap?.isHdrBitmap() == true) {
+                            decodedHdr = true
+                        }
                         if (declaredAspect == null) {
                             val s = state.painter.intrinsicSize
                             if (s.width.isFinite() && s.height.isFinite() && s.width > 0f && s.height > 0f) {
@@ -200,10 +210,10 @@ private fun ArticleImage(article: FeedArticle, images: List<String>, modifier: M
                             .padding(SingleLiveBadgeInset),
                     )
                 }
-                if (badge != null) {
-                    MediaCornerBadge(
+                if (badges.isNotEmpty()) {
+                    MediaCornerBadges(
                         url = url,
-                        text = badge,
+                        labels = badges,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(SingleLiveBadgeInset),

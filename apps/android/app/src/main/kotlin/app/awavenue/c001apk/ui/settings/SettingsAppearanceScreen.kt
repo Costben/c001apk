@@ -151,7 +151,15 @@ fun SettingsAppearanceScreen() {
                     summary = "播放实况图时同步播放附带的视频声音",
                     checked = settings.livePhotoSound,
                     onCheckedChange = settings::updateLivePhotoSound,
+                    cardListPosition = CardListPosition.Middle,
+                )
+                SwitchPreference(
+                    title = "HDR 图片显示",
+                    summary = "在支持的屏幕上以高动态范围显示 HDR 图片",
+                    checked = settings.hdrImageDisplay,
+                    onCheckedChange = settings::updateHdrImageDisplay,
                     cardListPosition = CardListPosition.Tail,
+                    enabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O,
                 )
             }
         }

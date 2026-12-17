@@ -34,6 +34,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
@@ -82,6 +83,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
@@ -402,6 +404,22 @@ private fun LivePill() {
     }
 }
 
+/** 看图页右下角那颗「HDR」胶囊，点击可在当前图片即时切换 HDR / SDR 预览。 */
+@Composable
+private fun HdrPill(
+    active: Boolean,
+    onClick: () -> Unit,
+) {
+    MediaMaterialPill(onClick = onClick) {
+        Text(
+            "HDR",
+            color = if (active) COUITheme.colorScheme.primary else LocalContentColor.current,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
 /**
  * Full-screen picture pager ported from Cobo COUI, integrated with Coolapk's live-photo &
  * non-blocking dismiss-flight pipeline.
@@ -437,6 +455,9 @@ fun ImageViewScreen(images: List<String>, initialPage: Int) {
     val transitionOffset: () -> Offset = remember(transition) { transition?.offset ?: { Offset.Zero } }
     val currentUrl = images.getOrNull(pagerState.currentPage).orEmpty()
     val currentIsLive = currentUrl.isLivePhotoUrl()
+    val hdrUrls = remember { mutableStateMapOf<String, Boolean>() }
+    val currentIsHdr = hdrUrls[currentUrl] == true
+    val hdrSupported = remember(context) { context.isHdrDisplaySupported() }
     val viewerOwner = remember { Any() }
 
     fun flash(text: String) {
@@ -489,6 +510,11 @@ fun ImageViewScreen(images: List<String>, initialPage: Int) {
     LightSystemBarIcons(leaving = leaving)
     ImmersiveStatusBar(
         hidden = !chrome,
+        leaving = leaving,
+    )
+    ImageHdrWindowEffect(
+        enabled = settings.hdrImageDisplay && hdrSupported,
+        active = currentIsHdr,
         leaving = leaving,
     )
 
@@ -613,6 +639,7 @@ fun ImageViewScreen(images: List<String>, initialPage: Int) {
                         squircleEnabled = squircleEnabled,
                         frame = frame,
                         chromeVisible = chrome && !frame.dismiss.dragging,
+                        onHdrDetected = { isHdr -> hdrUrls[pageUrl] = isHdr },
                         onTap = { if (!frame.dismiss.active) chrome = !chrome },
                         onLongPress = {
                             if (!saving && !frame.dismiss.active) {
@@ -727,9 +754,9 @@ fun ImageViewScreen(images: List<String>, initialPage: Int) {
                 }
             }
 
-            // 底部实况控件（左下角实况胶囊 + 右下角声音开关）：与顶部控件共用同一套 HighlightedIconButton 材质。
+            // 底部左侧徽标（实况）与右侧控件（HDR 胶囊 + 实况声音开关），一左一右；与顶部控件共用同一套 HighlightedIconButton 材质。
+            val showHdrBadge = currentIsHdr && hdrSupported
             if (currentIsLive) {
-                val liveSound = settings.livePhotoSound
                 Box(
                     Modifier
                         .align(Alignment.BottomStart)
@@ -739,28 +766,48 @@ fun ImageViewScreen(images: List<String>, initialPage: Int) {
                 ) {
                     LivePill()
                 }
-                Box(
-                    Modifier
+            }
+            if (showHdrBadge || currentIsLive) {
+                Row(
+                    modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .graphicsLayer { alpha = chromeFade() }
                         .navigationBarsPadding()
                         .padding(end = 12.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    MediaIconButton(
-                        size = MediaControlHeight,
-                        onClick = {
-                            if (!frame.dismiss.dragging) {
-                                val next = !liveSound
-                                settings.updateLivePhotoSound(next)
-                                flash(if (next) "已开启实况声音" else "已静音实况")
-                            }
-                        },
-                    ) {
-                        Icon(
-                            imageVector = if (liveSound) AppIcons.VolumeOn else AppIcons.VolumeOff,
-                            contentDescription = if (liveSound) "实况静音" else "开启实况声音",
-                            modifier = Modifier.size(18.dp),
+                    if (showHdrBadge) {
+                        val hdrEnabled = settings.hdrImageDisplay
+                        HdrPill(
+                            active = hdrEnabled,
+                            onClick = {
+                                if (!frame.dismiss.dragging) {
+                                    val next = !hdrEnabled
+                                    settings.updateHdrImageDisplay(next)
+                                    flash(if (next) "已开启 HDR 显示" else "已切换 SDR 显示")
+                                }
+                            },
                         )
+                    }
+                    if (currentIsLive) {
+                        val liveSound = settings.livePhotoSound
+                        MediaIconButton(
+                            size = MediaControlHeight,
+                            onClick = {
+                                if (!frame.dismiss.dragging) {
+                                    val next = !liveSound
+                                    settings.updateLivePhotoSound(next)
+                                    flash(if (next) "已开启实况声音" else "已静音实况")
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = if (liveSound) AppIcons.VolumeOn else AppIcons.VolumeOff,
+                                contentDescription = if (liveSound) "实况静音" else "开启实况声音",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -995,6 +1042,7 @@ private fun ZoomablePage(
     squircleEnabled: Boolean,
     frame: ViewerFrame,
     chromeVisible: Boolean,
+    onHdrDetected: (Boolean) -> Unit,
     onTap: () -> Unit,
     onLongPress: () -> Unit,
     onDismissRelease: (Velocity) -> Unit,
@@ -1043,6 +1091,7 @@ private fun ZoomablePage(
     val targetUrl = if (original || fallbackToOriginal) originalUrl else baseUrl
 
     var loaded by remember(url) { mutableStateOf(false) }
+    var isHdrImage by remember(url) { mutableStateOf(false) }
     // 保留上一张已解码的 Painter 与对应请求，切原图或重解码时垫在下面，不出现空白闪烁。
     var settledPainter by remember(url) { mutableStateOf<Painter?>(null) }
     var settledModel by remember(url) { mutableStateOf<Any?>(null) }
@@ -1487,12 +1536,20 @@ private fun ZoomablePage(
                         model = model,
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = reveal },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = reveal
+                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                            },
                         onSuccess = { state ->
                             if (!loaded && (state.result.dataSource == DataSource.MEMORY_CACHE ||
                                     state.result.dataSource == DataSource.MEMORY)) {
                                 skipNextFade = true
                             }
+                            val hdr = (state.result.image as? BitmapImage)?.bitmap?.isHdrBitmap() == true
+                            isHdrImage = hdr
+                            onHdrDetected(hdr)
                             settledPainter = state.painter
                             settledModel = model
                             lastCacheKey = state.result.memoryCacheKey
@@ -1513,6 +1570,7 @@ private fun ZoomablePage(
                         TiledLongImageOverlay(
                             file = file,
                             original = original,
+                            isHdr = isHdrImage,
                             screenWidthPx = screenWidthPx,
                             box = box,
                             scale = scale,
@@ -1711,6 +1769,7 @@ private data class TileKey(val col: Int, val row: Int, val sampleSize: Int)
 private fun TiledLongImageOverlay(
     file: File,
     original: Boolean,
+    isHdr: Boolean,
     screenWidthPx: Int,
     box: IntSize,
     scale: Float,
@@ -1735,7 +1794,9 @@ private fun TiledLongImageOverlay(
 
     val (imgW, imgH) = bounds ?: return
     val isLong = imgW.toFloat() / imgH < LongImageAspect
-    val needsTiling = (imgH > 4096 || imgW > 4096) && (original || isLong)
+    // BitmapRegionDecoder 按 SDR ARGB_8888 切片，会丢弃 Ultra HDR Gainmap；
+    // 非超长图且为 HDR 时跳过分块覆盖，保留 Coil 解码的完整 HDR 位图。
+    val needsTiling = (imgH > 4096 || imgW > 4096) && (original || isLong) && !(isHdr && !isLong)
     if (!needsTiling) return
 
     val sampleSize = remember(imgW, original, screenWidthPx) {
@@ -2256,7 +2317,7 @@ private fun LightSystemBarIcons(leaving: () -> Boolean) {
     }
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null

@@ -143,6 +143,10 @@ class AppSettings(context: Context) {
     var livePhotoSound by mutableStateOf(prefs.getBoolean(KEY_LIVE_PHOTO_SOUND, true))
         private set
 
+    /** 图片 HDR 高动态范围显示：开启后在支持的屏幕上以 HDR 渲染 Ultra HDR / Gainmap 图片。默认开。 */
+    var hdrImageDisplay by mutableStateOf(prefs.getBoolean(KEY_HDR_IMAGE_DISPLAY, true))
+        private set
+
     /**
      * The header cards of the 动态 stream. Hiding one only drops it while drawing; the fetched page
      * keeps it, so turning it back on needs no refresh.
@@ -301,6 +305,9 @@ class AppSettings(context: Context) {
     fun updateLivePhotoSound(value: Boolean) =
         put { putBoolean(KEY_LIVE_PHOTO_SOUND, value) }.also { livePhotoSound = value }
 
+    fun updateHdrImageDisplay(value: Boolean) =
+        put { putBoolean(KEY_HDR_IMAGE_DISPLAY, value) }.also { hdrImageDisplay = value }
+
     fun updateShowHomeCarousel(value: Boolean) =
         put { putBoolean(KEY_SHOW_HOME_CAROUSEL, value) }.also { showHomeCarousel = value }
 
@@ -458,6 +465,7 @@ class AppSettings(context: Context) {
         imageBrowseQuality = ImageBrowseQuality.fromKey(prefs.getString(KEY_IMAGE_BROWSE_QUALITY, null))
         livePhotoAutoPlay = prefs.getBoolean(KEY_LIVE_PHOTO_AUTO_PLAY, true)
         livePhotoSound = prefs.getBoolean(KEY_LIVE_PHOTO_SOUND, true)
+        hdrImageDisplay = prefs.getBoolean(KEY_HDR_IMAGE_DISPLAY, true)
         showHomeCarousel = prefs.getBoolean(KEY_SHOW_HOME_CAROUSEL, true)
         showHomeChannels = prefs.getBoolean(KEY_SHOW_HOME_CHANNELS, true)
         showHomeTopics = prefs.getBoolean(KEY_SHOW_HOME_TOPICS, true)
@@ -600,6 +608,7 @@ class AppSettings(context: Context) {
         const val KEY_IMAGE_BROWSE_QUALITY = "imageBrowseQuality"
         const val KEY_LIVE_PHOTO_AUTO_PLAY = "livePhotoAutoPlay"
         const val KEY_LIVE_PHOTO_SOUND = "livePhotoSound"
+        const val KEY_HDR_IMAGE_DISPLAY = "hdrImageDisplay"
         const val KEY_SHOW_HOME_CAROUSEL = "showHomeCarousel"
         const val KEY_SHOW_HOME_CHANNELS = "showHomeChannels"
         const val KEY_SHOW_HOME_TOPICS = "showHomeTopics"

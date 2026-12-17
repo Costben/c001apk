@@ -34,12 +34,15 @@ import app.awavenue.c001apk.media.isLivePhotoUrl
 import app.awavenue.c001apk.ui.common.NetworkImage
 import app.awavenue.c001apk.ui.common.imageSize
 import app.awavenue.c001apk.ui.common.isGifUrl
-import app.awavenue.c001apk.ui.common.rememberSquircleShape
 import app.awavenue.c001apk.ui.common.thumbnail
+import io.github.suqi8.coui.kmp.squircle.squircleBackground
 import app.awavenue.c001apk.ui.image.LiveBadgeSize
 import app.awavenue.c001apk.ui.image.LocalImageOrigins
 import app.awavenue.c001apk.ui.image.imageOrigin
+import app.awavenue.c001apk.ui.image.isHdrBitmap
+import app.awavenue.c001apk.ui.image.isHdrImageUrl
 import app.awavenue.c001apk.ui.image.isLongImageAspect
+import coil3.BitmapImage
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -127,26 +130,34 @@ private fun GridImage(
     val isLive = url.isLivePhotoUrl()
     val isGif = isGifUrl(url)
     val isLong = isLongImageAspect(aspect)
+    val isHdrUrl = url.isHdrImageUrl()
+    var decodedHdr by remember(url) { mutableStateOf(false) }
+    val isHdr = isHdrUrl || decodedHdr
     // 实况图后缀本身是静态图；普通 GIF 在列表页统一优先拉 .s.jpg 静态缩略图，遇 404 时由 NetworkImage 立即回退原图。
     val model = if (isLive) url else thumbnail(url)
-    val cornerBadge = when {
-        isGif -> "GIF"
-        isLong -> "长图"
-        else -> null
+    val cornerBadges = buildList {
+        if (isHdr) add("HDR")
+        when {
+            isGif -> add("GIF")
+            isLong -> add("长图")
+        }
     }
     Box(
         Modifier
             .size(width, min(height, width * LONG_IMAGE_RATIO))
             .imageOrigin(url, ImageCornerRadius, aspect = aspect, model = model)
-            .clip(rememberSquircleShape(ImageCornerRadius))
             .clickable(onClick = onClick),
     ) {
         NetworkImage(
             url = model,
             modifier = Modifier.size(width, height),
             alignment = if (isLong) Alignment.TopCenter else Alignment.Center,
+            cornerRadius = ImageCornerRadius,
             onSuccess = { state ->
                 origins.putCacheKey(url, state.result.memoryCacheKey)
+                if (!isHdrUrl && (state.result.image as? BitmapImage)?.bitmap?.isHdrBitmap() == true) {
+                    decodedHdr = true
+                }
                 if (declaredAspect == null) {
                     val s = state.painter.intrinsicSize
                     if (s.width.isFinite() && s.height.isFinite() && s.width > 0f && s.height > 0f) {
@@ -157,7 +168,7 @@ private fun GridImage(
         )
         if (more > 0) {
             Box(
-                Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.4f)),
+                Modifier.matchParentSize().squircleBackground(Color.Black.copy(alpha = 0.4f), ImageCornerRadius),
                 contentAlignment = Alignment.Center,
             ) {
                 Text("+$more", style = COUITheme.textStyles.title3, color = Color.White)
@@ -171,10 +182,10 @@ private fun GridImage(
                         .padding(if (single) SingleLiveBadgeInset else GridLiveBadgeInset),
                 )
             }
-            if (cornerBadge != null) {
-                MediaCornerBadge(
+            if (cornerBadges.isNotEmpty()) {
+                MediaCornerBadges(
                     url = url,
-                    text = cornerBadge,
+                    labels = cornerBadges,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(if (single) SingleLiveBadgeInset else 4.dp),
@@ -214,7 +225,26 @@ fun LiveBadge(url: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** 缩略图右下角的「长图 / GIF」角标，看图页覆盖当前图时先隐去，退场落位后再淡回。 */
+/** 缩略图右下角的「HDR / 长图 / GIF」角标组，看图页覆盖当前图时同步淡出。 */
+@Composable
+fun MediaCornerBadges(url: String, labels: List<String>, modifier: Modifier = Modifier) {
+    if (labels.isEmpty()) return
+    if (labels.size == 1) {
+        MediaCornerBadge(url = url, text = labels[0], modifier = modifier)
+        return
+    }
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        labels.forEach { label ->
+            MediaCornerBadge(url = url, text = label)
+        }
+    }
+}
+
+/** 缩略图右下角的「HDR / 长图 / GIF」角标，看图页覆盖当前图时先隐去，退场落位后再淡回。 */
 @Composable
 fun MediaCornerBadge(url: String, text: String, modifier: Modifier = Modifier) {
     val covered = LocalImageOrigins.current.viewing == url
