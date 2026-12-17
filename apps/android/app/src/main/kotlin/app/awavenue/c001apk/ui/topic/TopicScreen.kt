@@ -626,82 +626,83 @@ private fun TopicPage(tag: String?, id: String?) {
                                                     // uses: the row carries a chevron and opens its
                                                     // choices beside the menu.
                                                     val choices = sortChoices
-                                                    val menuEntries = listOf(
-                                                        DropdownEntry(
-                                                            items = buildList {
-                                                                add(
+                                                    val sortGroup = DropdownEntry(
+                                                        items = listOf(
+                                                            DropdownItem(
+                                                                text = "排序规则",
+                                                                enabled = choices != null,
+                                                                children = choices?.labels?.mapIndexed { index, label ->
                                                                     DropdownItem(
-                                                                        text = "排序规则",
-                                                                        enabled = choices != null,
-                                                                        children = choices?.labels?.mapIndexed { index, label ->
-                                                                            DropdownItem(
-                                                                                text = label,
-                                                                                selected = choices.selected == label,
-                                                                                onClick = { choices.pick(index) },
-                                                                            )
-                                                                        },
-                                                                    ),
-                                                                )
-                                                                productConfigAction?.let { action ->
-                                                                    add(
-                                                                        DropdownItem(
-                                                                            text = "参数（${productConfigs.size}）",
-                                                                            onClick = action,
-                                                                        ),
+                                                                        text = label,
+                                                                        selected = choices.selected == label,
+                                                                        onClick = { choices.pick(index) },
                                                                     )
-                                                                }
-                                                                productCompareAction?.let { action ->
-                                                                    add(
-                                                                        DropdownItem(
-                                                                            text = "对比（${comparisons.size}）",
-                                                                            onClick = action,
-                                                                        ),
-                                                                    )
-                                                                }
-                                                                relatedUrl?.let { url ->
-                                                                    add(
-                                                                        DropdownItem(
-                                                                            text = "相关话题",
-                                                                            onClick = {
-                                                                                navigator.push(Route.RelatedTopics(url))
-                                                                            },
-                                                                        ),
-                                                                    )
-                                                                }
-                                                                add(
-                                                                    DropdownItem(
-                                                                        text = "复制",
-                                                                        onClick = { context.copyText(shareUrl) },
-                                                                    ),
-                                                                )
-                                                                add(
-                                                                    DropdownItem(
-                                                                        text = "分享",
-                                                                        onClick = { context.shareText(shareUrl) },
-                                                                    ),
-                                                                )
-                                                                add(
-                                                                    DropdownItem(
-                                                                        text = if (isFollow) "取消关注" else "关注",
-                                                                        onClick = { onFollowClick() },
-                                                                    ),
-                                                                )
-                                                                add(
-                                                                    DropdownItem(
-                                                                        text = if (isBlocked) "取消屏蔽" else "屏蔽",
-                                                                        onClick = {
-                                                                            if (isBlocked) {
-                                                                                app.blacklist.unblockTopic(title)
-                                                                            } else {
-                                                                                app.blacklist.blockTopic(title)
-                                                                            }
-                                                                            isBlocked = !isBlocked
-                                                                        },
-                                                                    ),
-                                                                )
-                                                            },
+                                                                },
+                                                            ),
                                                         ),
                                                     )
+                                                    val productGroupItems = buildList {
+                                                        productConfigAction?.let { action ->
+                                                            add(
+                                                                DropdownItem(
+                                                                    text = "参数（${productConfigs.size}）",
+                                                                    onClick = action,
+                                                                ),
+                                                            )
+                                                        }
+                                                        productCompareAction?.let { action ->
+                                                            add(
+                                                                DropdownItem(
+                                                                    text = "对比（${comparisons.size}）",
+                                                                    onClick = action,
+                                                                ),
+                                                            )
+                                                        }
+                                                        relatedUrl?.let { url ->
+                                                            add(
+                                                                DropdownItem(
+                                                                    text = "相关话题",
+                                                                    onClick = {
+                                                                        navigator.push(Route.RelatedTopics(url))
+                                                                    },
+                                                                ),
+                                                            )
+                                                        }
+                                                    }
+                                                    val actionGroup = DropdownEntry(
+                                                        items = listOf(
+                                                            DropdownItem(
+                                                                text = "复制",
+                                                                onClick = { context.copyText(shareUrl) },
+                                                            ),
+                                                            DropdownItem(
+                                                                text = "分享",
+                                                                onClick = { context.shareText(shareUrl) },
+                                                            ),
+                                                            DropdownItem(
+                                                                text = if (isFollow) "取消关注" else "关注",
+                                                                onClick = { onFollowClick() },
+                                                            ),
+                                                            DropdownItem(
+                                                                text = if (isBlocked) "取消屏蔽" else "屏蔽",
+                                                                onClick = {
+                                                                    if (isBlocked) {
+                                                                        app.blacklist.unblockTopic(title)
+                                                                    } else {
+                                                                        app.blacklist.blockTopic(title)
+                                                                    }
+                                                                    isBlocked = !isBlocked
+                                                                },
+                                                            ),
+                                                        ),
+                                                    )
+                                                    val menuEntries = buildList {
+                                                        add(sortGroup)
+                                                        if (productGroupItems.isNotEmpty()) {
+                                                            add(DropdownEntry(items = productGroupItems))
+                                                        }
+                                                        add(actionGroup)
+                                                    }
                                                     OverlayCascadingListPopup(
                                                         show = menu,
                                                         entries = menuEntries,
