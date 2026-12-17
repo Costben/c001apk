@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.awavenue.c001apk.data.Protocol
 import app.awavenue.c001apk.model.Entity
+import app.awavenue.c001apk.model.TradeLink
 import app.awavenue.c001apk.model.priceDisplay
 import app.awavenue.c001apk.model.tradeLink
 import app.awavenue.c001apk.network.ApiFailure
@@ -45,6 +46,8 @@ import app.awavenue.c001apk.ui.LocalApp
 import app.awavenue.c001apk.ui.common.AppIcons
 import app.awavenue.c001apk.ui.common.CounterButton
 import app.awavenue.c001apk.ui.common.DeleteConfirmationDialog
+import app.awavenue.c001apk.ui.common.appDialogButtonColors
+import app.awavenue.c001apk.ui.common.openXianyuLink
 import app.awavenue.c001apk.ui.common.MoreMenu
 import app.awavenue.c001apk.ui.common.NetworkImage
 import app.awavenue.c001apk.ui.common.copyText
@@ -78,6 +81,7 @@ import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.More
 import io.github.suqi8.coui.kmp.overlay.OverlayLoadingDialog
+import io.github.suqi8.coui.kmp.overlay.OverlayAlertDialog
 import io.github.suqi8.coui.kmp.squircle.squircleBackground
 import io.github.suqi8.coui.kmp.squircle.squircleSurface
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -206,6 +210,8 @@ fun FeedCard(
     var loadingEdit by remember(feed.id) { mutableStateOf(false) }
     // Deleting is the one entry of the more-menu that cannot be undone, so it asks first.
     val deleteConfirm = rememberDeleteConfirmation()
+    // [xianyu-open] 交易链接打开前先确认，避免误触直接跳外部应用。
+    var pendingTradeLink by remember(feed.id) { mutableStateOf<TradeLink?>(null) }
 
     val like = FeedActions.like(feed)
     val liked = like?.liked ?: feed.isLiked
@@ -305,7 +311,7 @@ fun FeedCard(
         val tradeLink = remember(feed) { feed.tradeLink() }
         if (price != null || tradeLink != null) {
             Spacer(Modifier.height(10.dp))
-            FeedPriceRow(price, tradeLink, onOpenLink = { context.openBrowser(it) })
+            FeedPriceRow(price, tradeLink, onOpenLink = { pendingTradeLink = it })  // [xianyu-open]
         }
         // Title and body sizes follow the Flutter feed card: 16sp, title bold.
         if (feed.messageTitle.isNotEmpty()) {
@@ -427,6 +433,29 @@ fun FeedCard(
     OverlayLoadingDialog(show = loadingEdit, text = "正在加载动态信息")
 
     DeleteConfirmationDialog(deleteConfirm)
+
+    // [xianyu-open] 交易链接确认框：确认后闲鱼优先跳 App，其余用浏览器。
+    pendingTradeLink?.let { link ->
+        @Suppress("OPT_IN_USAGE")
+        OverlayAlertDialog(
+            buttonColors = appDialogButtonColors(),
+            show = true,
+            title = if (link.isXianyu) "打开闲鱼" else "打开外部链接",
+            summary = if (link.isXianyu) {
+                "即将离开 c001apk，打开闲鱼查看该商品。若未安装闲鱼，将用浏览器打开网页版。"
+            } else {
+                "即将离开 c001apk，用浏览器打开「${link.label}」。"
+            },
+            confirmText = "打开",
+            cancelText = "取消",
+            onConfirm = {
+                val target = link
+                pendingTradeLink = null
+                if (target.isXianyu) context.openXianyuLink(target.url) else context.openBrowser(target.url)
+            },
+            onCancel = { pendingTradeLink = null },
+        )
+    }
 }
 
 private fun feedMenuGroups(

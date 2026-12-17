@@ -40,7 +40,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 fun FeedPriceRow(
     price: FeedPrice?,
     link: TradeLink?,
-    onOpenLink: (String) -> Unit,
+    onOpenLink: (TradeLink) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (price == null && link == null) return
@@ -81,7 +81,7 @@ fun FeedPriceRow(
         }
         if (link != null) {
             IconButton(
-                onClick = { onOpenLink(link.url) },
+                onClick = { onOpenLink(link) },
                 minWidth = 40.dp,
                 minHeight = 40.dp,
             ) {
