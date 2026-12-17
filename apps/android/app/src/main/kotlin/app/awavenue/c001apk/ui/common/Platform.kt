@@ -75,4 +75,9 @@ fun Context.shareFile(file: File, mimeType: String, subject: String? = null) {
 }
 
 /** True when the scheme opens outside the app rather than in the in-app browser. */
-fun isExternalLink(url: String) = url.startsWith("http") && !url.contains("coolapk.com")
+fun isExternalLink(url: String): Boolean {
+    if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
+        return !url.contains("coolapk.com", ignoreCase = true)
+    }
+    return url.contains("://")
+}
