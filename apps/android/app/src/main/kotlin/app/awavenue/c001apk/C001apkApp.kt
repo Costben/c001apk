@@ -20,6 +20,8 @@ import app.awavenue.c001apk.data.SessionStore
 import app.awavenue.c001apk.data.UnreadStore
 import app.awavenue.c001apk.data.UpdateService
 import app.awavenue.c001apk.data.stores.StoreUpdateChecker
+import app.awavenue.c001apk.mcp.CoolapkMcpReader
+import app.awavenue.c001apk.mcp.McpService
 import app.awavenue.c001apk.network.ApiClient
 import app.awavenue.c001apk.network.TwilightRulesClient
 import app.awavenue.c001apk.platform.ApkDownloadManager
@@ -33,6 +35,10 @@ import coil3.gif.AnimatedImageDecoder
 import coil3.gif.GifDecoder
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.util.DebugLogger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -76,8 +82,11 @@ class C001apkApp : Application(), SingletonImageLoader.Factory {
         private set
     lateinit var unread: UnreadStore
         private set
+    lateinit var mcpService: McpService
+        private set
 
     private val httpClient = OkHttpClient()
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate() {
         super.onCreate()
@@ -121,6 +130,11 @@ class C001apkApp : Application(), SingletonImageLoader.Factory {
         )
         ApkDownloadManager.init(this)
         MessageCheckWorker.schedule(this)
+        mcpService = McpService(
+            this,
+            CoolapkMcpReader(repository, session, blacklist, ::contentGate),
+        )
+        appScope.launch { mcpService.restore() }
     }
 
     /**

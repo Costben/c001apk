@@ -103,6 +103,8 @@ class CoolapkRepository(
         firstItem: String?,
         lastItem: String?,
         includeConfigCard: Boolean = false,
+        skipCaptcha: Boolean = false,
+        followRedirects: Boolean = true,
     ): List<Entity> = parse(
         api.get(
             Api.DATA_LIST,
@@ -114,6 +116,8 @@ class CoolapkRepository(
                 "lastItem" to lastItem?.ifEmpty { null },
                 "page" to page,
             ),
+            skipCaptcha = skipCaptcha,
+            followRedirects = followRedirects,
         ),
         includeConfigCard = includeConfigCard,
     )
@@ -126,8 +130,13 @@ class CoolapkRepository(
         parse(api.get(Api.onApi(url), params))
 
     /** Any GET whose `data` is a single object. */
-    suspend fun fromUrl(url: String, params: Map<String, Any?> = emptyMap(), skipCaptcha: Boolean = false): Entity {
-        val json = readApiObject(api.get(Api.onApi(url), params, skipCaptcha))
+    suspend fun fromUrl(
+        url: String,
+        params: Map<String, Any?> = emptyMap(),
+        skipCaptcha: Boolean = false,
+        followRedirects: Boolean = true,
+    ): Entity {
+        val json = readApiObject(api.get(Api.onApi(url), params, skipCaptcha, followRedirects))
         return dataObject(json)
     }
 
@@ -163,6 +172,8 @@ class CoolapkRepository(
         feedType: String = "feed",
         blockStatus: Int = 0,
         fromFeedAuthor: Int = 0,
+        skipCaptcha: Boolean = false,
+        followRedirects: Boolean = true,
     ): List<Entity> = parse(
         api.get(
             Api.FEED_REPLY,
@@ -177,6 +188,8 @@ class CoolapkRepository(
                 "blockStatus" to blockStatus,
                 "fromFeedAuthor" to fromFeedAuthor,
             ),
+            skipCaptcha = skipCaptcha,
+            followRedirects = followRedirects,
         ),
     )
 
@@ -209,6 +222,8 @@ class CoolapkRepository(
         page: Int,
         firstItem: String?,
         lastItem: String?,
+        skipCaptcha: Boolean = false,
+        followRedirects: Boolean = true,
     ): List<Entity> = parse(
         api.get(
             Api.SEARCH,
@@ -224,6 +239,8 @@ class CoolapkRepository(
                 firstItem = firstItem,
                 lastItem = lastItem,
             ),
+            skipCaptcha = skipCaptcha,
+            followRedirects = followRedirects,
         ),
     )
 
