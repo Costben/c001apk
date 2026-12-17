@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -682,17 +683,21 @@ fun ReplyComposerSheet(
     // laid out here at the template's measured rhythm. The drag bar stays hidden — the toolbar is
     // the panel's top row, and the sheet keeps its slim strip so the panel remains draggable.
     val density = LocalDensity.current
-    val keyboard = with(density) { WindowInsets.ime.getBottom(density).toDp() }
-    // The panel runs to the window edge and pads itself clear of the gesture bar; sitting on the
-    // IME, the same gap would read as dead space, so it shrinks to the native keyboard spacing.
-    // The two gaps are blended over the last stretch of the keyboard's travel instead of switched
-    // the moment the IME reaches zero. A switch lands on a frame of its own — the keyboard's inset
-    // has already finished animating by then, so the panel would fall to the bottom and only then
-    // jump taller, reading as a flash instead of a grow. The library's own 60dp foot padding is
-    // switched off for the same reason: it used to snap in on that frame and lift the whole panel.
-    val keyboardGapProgress = (keyboard / ComposerPanel.KeyboardGapRange).coerceIn(0f, 1f)
-    val bottomGap = ComposerPanel.BottomInset +
-        (ComposerPanel.KeyboardBottomInset - ComposerPanel.BottomInset) * keyboardGapProgress
+    // 根因：在组合层直接读取 IME 高度，它随键盘弹出动画每帧变化，导致这段上千行的巨型
+    // Composable 每帧整体重组——键盘弹出时掉帧的主因。
+    // 修法：ime 引用本身稳定（只是从 LocalWindowInsets 取对象），在组合层取一次；真正逐帧
+    // 变化的是 ime.getBottom() 的返回值（普通方法，非 @Composable），放进 derivedStateOf 并
+    // 量化到 8 档：只有跨档才使组合层失效，动画期间重组从每帧降到 <=8 次。
+    val imeInsets = WindowInsets.ime
+    val bottomGap by remember(density, imeInsets) {
+        derivedStateOf {
+            val kb = with(density) { imeInsets.getBottom(density).toDp() }
+            val progress = (kb / ComposerPanel.KeyboardGapRange).coerceIn(0f, 1f)
+            val stepped = (progress * 8f).roundToInt() / 8f
+            ComposerPanel.BottomInset +
+                (ComposerPanel.KeyboardBottomInset - ComposerPanel.BottomInset) * stepped
+        }
+    }
     val expandProgress by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
         animationSpec = folmeSpring(damping = 1f, response = 0.35f),
