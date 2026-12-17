@@ -1,8 +1,15 @@
 package app.awavenue.c001apk.ui.common
 
+import android.graphics.Bitmap
+import android.os.Build
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -10,15 +17,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.awavenue.c001apk.ui.image.LocalImageOrigins
+import coil3.BitmapImage
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
+import coil3.compose.rememberAsyncImagePainter
+import coil3.compose.rememberConstraintsSizeResolver
+import coil3.decode.DataSource
+import coil3.memory.MemoryCache
 import coil3.network.HttpException
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import io.github.suqi8.coui.kmp.squircle.SquircleDefaults
+import io.github.suqi8.coui.kmp.squircle.SquircleShape
+import io.github.suqi8.coui.kmp.squircle.isSquircleEnabled
+import io.github.suqi8.coui.kmp.squircle.squircleBackground
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.delay
 
@@ -33,40 +54,169 @@ fun NetworkImage(
     crossfade: Boolean = true,
     placeholderColor: Color = COUITheme.colorScheme.secondaryContainer,
     filterQuality: FilterQuality = FilterQuality.Medium,
+    cornerRadius: Dp = 0.dp,
+    cornerWeight: Float = SquircleDefaults.Weight,
     onSuccess: ((AsyncImagePainter.State.Success) -> Unit)? = null,
 ) {
     val context = LocalPlatformContext.current
-    val placeholder = if (placeholderColor != Color.Transparent) Modifier.background(placeholderColor) else Modifier
+    val origins = LocalImageOrigins.current
+    val squircleEnabled = isSquircleEnabled()
+    val useSquircleShader = cornerRadius > 0.dp && squircleEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     // A dropped connection used to leave the slot blank until the card was composed again.
     // One quiet retry covers those transient failures; after that the address is tried without its
     // size suffix, because a thumbnail that has expired often still resolves as the original.
     val original = remember(url) { originalImageUrl(url) }
     val lastAttempt = if (original == url) 1 else 2
-    var attempt by remember(url) { mutableIntStateOf(0) }
-    var retry by remember(url) { mutableStateOf(false) }
+    var attempt by remember(original) { mutableIntStateOf(0) }
+    var retry by remember(original) { mutableStateOf(false) }
     val address = if (attempt >= 2) original else url
-    val request = remember(context, address, crossfade, attempt) {
-        address.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-            ?.let { ImageRequest.Builder(context).data(it).crossfade(crossfade).build() }
-    }
-    AsyncImage(
-        model = request,
-        contentDescription = contentDescription,
-        contentScale = contentScale,
-        alignment = alignment,
-        filterQuality = filterQuality,
-        modifier = modifier.then(placeholder),
-        onSuccess = onSuccess,
-        onError = { state ->
-            val notFound = (state.result.throwable as? HttpException)?.response?.code == 404
-            if (notFound && attempt < 2 && original != url) {
-                retry = false
-                attempt = 2
-            } else if (attempt < lastAttempt) {
-                retry = true
+
+    // Synchronously probe Coil's memory cache on frame 0 (including size-keyed entries recorded by
+    // the feed card) so opening a detail page or upgrading preview->detail never flashes a blank
+    // grey placeholder for 1 frame.
+    val initialCacheHit = remember(context, url, address, original) {
+        val cache = SingletonImageLoader.get(context).memoryCache
+        if (cache == null || url.isEmpty()) {
+            null
+        } else {
+            val candidates = listOfNotNull(
+                origins.cacheKeyOf(url),
+                origins.cacheKeyOf(address),
+                origins.cacheKeyOf(original),
+                MemoryCache.Key(address),
+                MemoryCache.Key(url),
+                MemoryCache.Key(original),
+            )
+            candidates.firstNotNullOfOrNull { key ->
+                val bmp = (cache[key]?.image as? BitmapImage)?.bitmap
+                if (bmp != null && !bmp.isRecycled) key to bmp else null
             }
-        },
-    )
+        }
+    }
+
+    val recordSuccess: (AsyncImagePainter.State.Success) -> Unit = { state ->
+        val key = state.result.memoryCacheKey
+        if (key != null) {
+            origins.putCacheKey(url, key)
+            origins.putCacheKey(address, key)
+            origins.putCacheKey(original, key)
+        }
+        onSuccess?.invoke(state)
+    }
+
+    if (useSquircleShader && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val sizeResolver = rememberConstraintsSizeResolver()
+        val request = remember(context, address, attempt, sizeResolver) {
+            address.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                ?.let {
+                    ImageRequest.Builder(context)
+                        .data(it)
+                        .size(sizeResolver)
+                        .crossfade(false)
+                        .build()
+                }
+        }
+        val painter = rememberAsyncImagePainter(
+            model = request,
+            contentScale = contentScale,
+            filterQuality = filterQuality,
+            onSuccess = recordSuccess,
+            onError = { state ->
+                val notFound = (state.result.throwable as? HttpException)?.response?.code == 404
+                if (notFound && attempt < 2 && original != url) {
+                    retry = false
+                    attempt = 2
+                } else if (attempt < lastAttempt) {
+                    retry = true
+                }
+            },
+        )
+        val painterState by painter.state.collectAsState()
+        val loadedSuccess = painterState as? AsyncImagePainter.State.Success
+        val liveBitmap = (loadedSuccess?.result?.image as? BitmapImage)?.bitmap?.takeUnless { it.isRecycled }
+        // Retain the last valid bitmap across transient Loading/Empty states (e.g., preview -> full
+        // detail upgrade) keyed by `original`, so the image never vanishes for a frame.
+        var stickyBitmap by remember(original) { mutableStateOf<Bitmap?>(initialCacheHit?.second) }
+        if (liveBitmap != null && stickyBitmap !== liveBitmap) {
+            stickyBitmap = liveBitmap
+        }
+        val displayBitmap = liveBitmap ?: stickyBitmap?.takeUnless { it.isRecycled }
+        val instantReady = initialCacheHit != null ||
+            loadedSuccess?.result?.dataSource == DataSource.MEMORY_CACHE
+        val fadeAlpha by animateFloatAsState(
+            targetValue = if (displayBitmap != null) 1f else 0f,
+            animationSpec = tween(if (crossfade && !instantReady) 150 else 0),
+            label = "squircleImageFade",
+        )
+        val placeholderModifier = if (placeholderColor != Color.Transparent) {
+            Modifier.squircleBackground(placeholderColor, cornerRadius, weight = cornerWeight)
+        } else {
+            Modifier
+        }
+        Box(modifier = modifier.then(sizeResolver).then(placeholderModifier)) {
+            if (displayBitmap != null) {
+                SquircleAndroidBitmapCanvas(
+                    bitmap = displayBitmap,
+                    topStart = cornerRadius,
+                    topEnd = cornerRadius,
+                    bottomEnd = cornerRadius,
+                    bottomStart = cornerRadius,
+                    modifier = Modifier.matchParentSize(),
+                    contentDescription = contentDescription,
+                    contentScale = contentScale,
+                    alignment = alignment,
+                    alpha = if (instantReady) 1f else fadeAlpha,
+                    weight = cornerWeight,
+                )
+            } else if (loadedSuccess != null) {
+                Image(
+                    painter = painter,
+                    contentDescription = contentDescription,
+                    contentScale = contentScale,
+                    alignment = alignment,
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clip(SquircleShape(cornerRadius, squircleEnabled = true, weight = cornerWeight)),
+                )
+            }
+        }
+    } else {
+        val placeholder = if (placeholderColor != Color.Transparent) Modifier.background(placeholderColor) else Modifier
+        val clipModifier = if (cornerRadius > 0.dp) {
+            Modifier.clip(SquircleShape(cornerRadius, squircleEnabled = squircleEnabled, weight = cornerWeight))
+        } else {
+            Modifier
+        }
+        val cachedKey = initialCacheHit?.first
+        val request = remember(context, address, crossfade, attempt, cachedKey) {
+            address.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                ?.let {
+                    ImageRequest.Builder(context)
+                        .data(it)
+                        .crossfade(crossfade && cachedKey == null)
+                        .apply { if (cachedKey != null) placeholderMemoryCacheKey(cachedKey) }
+                        .build()
+                }
+        }
+        AsyncImage(
+            model = request,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            alignment = alignment,
+            filterQuality = filterQuality,
+            modifier = modifier.then(clipModifier).then(placeholder),
+            onSuccess = recordSuccess,
+            onError = { state ->
+                val notFound = (state.result.throwable as? HttpException)?.response?.code == 404
+                if (notFound && attempt < 2 && original != url) {
+                    retry = false
+                    attempt = 2
+                } else if (attempt < lastAttempt) {
+                    retry = true
+                }
+            },
+        )
+    }
     LaunchedEffect(retry) {
         if (!retry) return@LaunchedEffect
         delay(600)

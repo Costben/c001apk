@@ -72,6 +72,7 @@ import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.rememberTopAppBarState
 import io.github.suqi8.coui.kmp.basic.scrollToTopOnTap
+import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.basic.ArrowRight
@@ -118,6 +119,7 @@ fun FollowScreen(
     returnTop: ReturnTopController,
     barSlot: Int,
     onSearchExpandedChange: (Boolean) -> Unit,
+    contentBackdrop: LayerBackdrop? = null,
 ) {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
@@ -129,7 +131,8 @@ fun FollowScreen(
 
     // The bar stays put, so the lists must not hand it any scroll.
     val scrollBehavior = COUIScrollBehavior(state = rememberTopAppBarState(initialHeightOffsetLimit = 0f))
-    val backdrop = rememberGlassBackdrop()
+    val ownBackdrop = rememberGlassBackdrop()
+    val backdrop = contentBackdrop ?: ownBackdrop
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val density = LocalDensity.current
     val appBarBounds = LocalAppBarBounds.current

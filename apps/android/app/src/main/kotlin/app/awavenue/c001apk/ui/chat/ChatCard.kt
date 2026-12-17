@@ -40,7 +40,7 @@ import app.awavenue.c001apk.ui.text.HtmlText
 import io.github.suqi8.coui.kmp.basic.Badge
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.squircle.squircleClip
+import io.github.suqi8.coui.kmp.squircle.squircleSurface
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /** One conversation of the private-message list, ported from the Flutter `MessageCard`. */
@@ -118,14 +118,12 @@ fun ChatCard(item: Entity, onLongPress: () -> Unit, onImageClick: (String) -> Un
                         .widthIn(max = bubbleMax)
                         // A bubble has one squared-off corner, so it needs the per-corner variant
                         // rather than the single-radius shape helper.
-                        .squircleClip(
+                        .squircleSurface(
+                            color = if (isLeft) COUITheme.colorScheme.surfaceContainer else COUITheme.colorScheme.primaryContainer,
                             topStart = if (isLeft) 4.dp else 12.dp,
                             topEnd = if (isLeft) 12.dp else 4.dp,
                             bottomStart = 12.dp,
                             bottomEnd = 12.dp,
-                        )
-                        .background(
-                            if (isLeft) COUITheme.colorScheme.surfaceContainer else COUITheme.colorScheme.primaryContainer,
                         )
                         .padding(horizontal = 10.dp, vertical = 10.dp),
                 ) {

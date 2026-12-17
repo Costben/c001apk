@@ -20,7 +20,6 @@ import app.awavenue.c001apk.model.Entity
 import app.awavenue.c001apk.ui.common.NetworkImage
 import app.awavenue.c001apk.ui.common.fromToday
 import app.awavenue.c001apk.ui.common.rememberHapticClick
-import app.awavenue.c001apk.ui.common.rememberSquircleShape
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -70,8 +69,9 @@ fun UserRow(item: Entity, onClick: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             NetworkImage(
                 avatar,
-                Modifier.size(40.dp).clip(if (circle) CircleShape else rememberSquircleShape(8.dp)),
+                if (circle) Modifier.size(40.dp).clip(CircleShape) else Modifier.size(40.dp),
                 contentDescription = title,
+                cornerRadius = if (circle) 0.dp else 8.dp,
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {

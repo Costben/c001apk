@@ -30,10 +30,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 fun rememberGlassBackdrop(): LayerBackdrop? {
     if (!isRuntimeShaderSupported()) return null
     val surface = COUITheme.colorScheme.surface
-    return rememberLayerBackdrop {
-        drawRect(surface)
-        drawContent()
-    }
+    return rememberLayerBackdrop(backgroundColor = surface)
 }
 
 /**

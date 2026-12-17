@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -71,7 +70,6 @@ import app.awavenue.c001apk.ui.common.AppIcons
 import app.awavenue.c001apk.ui.common.ReturnTopController
 import app.awavenue.c001apk.ui.feed.reply.ReplyComposerSheet
 import app.awavenue.c001apk.ui.feed.reply.ReplyTarget
-import app.awavenue.c001apk.ui.common.glassSource
 import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
 import app.awavenue.c001apk.ui.home.HomeScreen
 import app.awavenue.c001apk.ui.home.HomeTab
@@ -84,6 +82,7 @@ import app.awavenue.c001apk.ui.nav.Route
 import app.awavenue.c001apk.ui.settings.AutomaticUpdateCheck
 import app.awavenue.c001apk.ui.theme.rememberChromeDensity
 import io.github.suqi8.coui.kmp.basic.BottomFloatingAccessoryNavigationBar
+import io.github.suqi8.coui.kmp.basic.BottomFloatingNavigationBarDefaults
 import io.github.suqi8.coui.kmp.basic.BottomFloatingNavigationBarItem
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.InfiniteProgressIndicator
@@ -297,8 +296,7 @@ private fun MainContent(
             CompositionLocalProvider(
                 LocalBackdrop provides backdrop,
                 LocalDensity provides barDensity,
-                // Window-level material drops a frame when the outer root backdrop toggles
-                // recording on popup dismiss; use COUI's Compose glass engine against `backdrop`.
+                // Window-level material flashes on popup dismiss; use COUI's Compose glass engine against `backdrop`.
                 LocalPlatformBottomBarMaterialEnabled provides false,
             ) {
                 var barOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -308,7 +306,7 @@ private fun MainContent(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
+                        .padding(bottom = BottomFloatingNavigationBarDefaults.navigationBarPadding())
                         .onGloballyPositioned { barOrigin = it.positionInRoot() }
                         .onSizeChanged { barHeightPx = it.height }
                         // Sunk out of the window, so it paints nothing over the results and takes
@@ -450,12 +448,14 @@ private fun MainContent(
                 state = pagerState,
                 modifier = Modifier
                     .fillMaxSize()
-                    // Outside the glass source, so the bar's backdrop keeps the page while it fades.
-                    .graphicsLayer { alpha = fade.value }
-                    .glassSource(backdrop),
+                    // Each active tab records its own scrolling content into `backdrop`, so the
+                    // bottom bar samples the page directly without re-recording the tab's top bar
+                    // and nested backdrop a second time on every frame.
+                    .graphicsLayer { alpha = fade.value },
                 userScrollEnabled = false,
                 beyondViewportPageCount = MainTab.entries.size,
             ) { page ->
+                val tabBackdrop = if (page == pagerState.currentPage) backdrop else null
                 ScrollToTopPage(active = page == pagerState.settledPage) {
                     when (MainTab.entries[page]) {
                         MainTab.Home -> HomeScreen(
@@ -464,14 +464,20 @@ private fun MainContent(
                             returnTop = returnTop,
                             barSlot = page,
                             onSearchExpandedChange = { homeSearchOpen = it },
+                            contentBackdrop = tabBackdrop,
                         )
                         MainTab.Follow -> FollowScreen(
                             outerPadding = padding,
                             returnTop = followReturnTop,
                             barSlot = page,
                             onSearchExpandedChange = { followSearchOpen = it },
+                            contentBackdrop = tabBackdrop,
                         )
-                        MainTab.Mine -> MessageScreen(outerPadding = padding, barSlot = page)
+                        MainTab.Mine -> MessageScreen(
+                            outerPadding = padding,
+                            barSlot = page,
+                            contentBackdrop = tabBackdrop,
+                        )
                     }
                 }
             }

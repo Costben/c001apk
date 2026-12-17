@@ -60,6 +60,7 @@ import io.github.suqi8.coui.kmp.basic.SmallTitle
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
+import io.github.suqi8.coui.kmp.squircle.squircleBackground
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.delay
 
@@ -216,8 +217,9 @@ private fun AppRow(item: Entity, modifier: Modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             NetworkImage(
                 item.logo,
-                Modifier.size(40.dp).clip(rememberSquircleShape(8.dp)),
+                Modifier.size(40.dp),
                 contentDescription = item.title,
+                cornerRadius = 8.dp,
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
@@ -283,8 +285,9 @@ private fun CollectionRow(item: Entity, modifier: Modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             NetworkImage(
                 item.string("cover_pic"),
-                Modifier.size(width = 53.dp, height = 40.dp).clip(rememberSquircleShape(8.dp)),
+                Modifier.size(width = 53.dp, height = 40.dp),
                 contentDescription = item.title,
+                cornerRadius = 8.dp,
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
@@ -342,14 +345,20 @@ private fun CarouselCard(item: Entity, modifier: Modifier) {
     }
     var measuredAspect by remember(entries) { mutableStateOf<Float?>(null) }
     val cardAspect = declaredAspect ?: measuredAspect ?: DEFAULT_BANNER_ASPECT
-    Box(modifier.fillMaxWidth().aspectRatio(cardAspect).clip(rememberSquircleShape(17.dp))) {
+    Box(modifier.fillMaxWidth().aspectRatio(cardAspect)) {
         HorizontalPager(state = pagerState) { page ->
             val entry = pages[page]
-            Card(cornerRadius = 0.dp, onClick = rememberHapticClick { openLink(entry.url, entry.title) }) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(cardAspect)
+                    .clickable(onClick = rememberHapticClick { openLink(entry.url, entry.title) }),
+            ) {
                 NetworkImage(
                     entry.pic,
-                    Modifier.fillMaxWidth().aspectRatio(cardAspect),
+                    Modifier.fillMaxSize(),
                     contentDescription = entry.title,
+                    cornerRadius = 17.dp,
                     onSuccess = { state ->
                         if (declaredAspect == null && measuredAspect == null) {
                             val s = state.painter.intrinsicSize
@@ -397,7 +406,7 @@ private fun IconGridCard(item: Entity, modifier: Modifier) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
-                            Modifier.size(IconTileSize).clip(tileShape),
+                            Modifier.size(IconTileSize),
                             contentAlignment = Alignment.Center,
                         ) {
                             NetworkImage(
@@ -407,6 +416,7 @@ private fun IconGridCard(item: Entity, modifier: Modifier) {
                                 contentScale = ContentScale.Fit,
                                 placeholderColor = Color.Transparent,
                                 filterQuality = FilterQuality.High,
+                                cornerRadius = IconTileRadius,
                             )
                         }
                         Spacer(Modifier.size(6.dp))
@@ -446,11 +456,15 @@ private fun ImageSquareScrollCard(item: Entity, horizontalPadding: Dp = ItemPadd
                 Box(
                     Modifier
                         .size(cell)
-                        .clip(rememberSquircleShape(12.dp))
                         .clickable(onClick = rememberHapticClick { openLink(entry.url, entry.title) }),
                 ) {
-                    NetworkImage(entry.pic, Modifier.fillMaxSize(), contentDescription = entry.title)
-                    Box(Modifier.fillMaxSize().background(Color(0x8D000000)))
+                    NetworkImage(
+                        entry.pic,
+                        Modifier.fillMaxSize(),
+                        contentDescription = entry.title,
+                        cornerRadius = 12.dp,
+                    )
+                    Box(Modifier.fillMaxSize().squircleBackground(Color(0x8D000000), 12.dp))
                     Text(
                         entry.title,
                         modifier = Modifier.align(Alignment.Center).padding(horizontal = 4.dp),

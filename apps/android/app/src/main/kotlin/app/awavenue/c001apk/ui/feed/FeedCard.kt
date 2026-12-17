@@ -78,6 +78,8 @@ import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.More
 import io.github.suqi8.coui.kmp.overlay.OverlayLoadingDialog
+import io.github.suqi8.coui.kmp.squircle.squircleBackground
+import io.github.suqi8.coui.kmp.squircle.squircleSurface
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -342,8 +344,7 @@ fun FeedCard(
             Text(
                 "投票观点：${feed.extraTitle.replace("@()@", "、")}",
                 modifier = Modifier
-                    .clip(rememberSquircleShape(8.dp))
-                    .background(COUITheme.colorScheme.surface)
+                    .squircleBackground(COUITheme.colorScheme.surface, 8.dp)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 style = COUITheme.textStyles.footnote1,
                 color = COUITheme.colorScheme.primary,
@@ -572,7 +573,7 @@ private fun ExtraLink(feed: Entity) {
         },
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            NetworkImage(feed.extraPic, Modifier.size(40.dp).clip(rememberSquircleShape(8.dp)))
+            NetworkImage(feed.extraPic, Modifier.size(40.dp), cornerRadius = 8.dp)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(feed.extraTitle.ifEmpty { feed.extraUrl }, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -605,13 +606,12 @@ private fun RelationChip(entry: Entity) {
     val openLink = rememberLinkOpener()
     Row(
         Modifier
-            .clip(rememberSquircleShape(8.dp))
-            .background(COUITheme.colorScheme.surface)
+            .squircleSurface(COUITheme.colorScheme.surface, 8.dp)
             .clickable(onClick = rememberHapticClick { openLink(entry.url, entry.title) })
             .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        NetworkImage(entry.logo, Modifier.size(18.dp).clip(rememberSquircleShape(4.dp)))
+        NetworkImage(entry.logo, Modifier.size(18.dp), cornerRadius = 4.dp)
         Spacer(Modifier.width(4.dp))
         Text(entry.title, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -626,8 +626,7 @@ private fun InsetBlock(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(rememberSquircleShape(12.dp))
-            .background(COUITheme.colorScheme.surface)
+            .squircleSurface(COUITheme.colorScheme.surface, 12.dp)
             .then(
                 if (onClick != null || onLongClick != null) {
                     Modifier.combinedClickable(onClick = { onClick?.invoke() }, onLongClick = onLongClick)

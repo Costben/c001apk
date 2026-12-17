@@ -64,8 +64,8 @@ import app.awavenue.c001apk.ui.common.AppIcons
 import app.awavenue.c001apk.ui.common.AppPullToRefresh
 import app.awavenue.c001apk.ui.common.NetworkImage
 import app.awavenue.c001apk.ui.common.NotificationBell
+import app.awavenue.c001apk.ui.common.SquircleBitmapImage
 import app.awavenue.c001apk.ui.common.fromToday
-import app.awavenue.c001apk.ui.common.rememberSquircleShape
 import app.awavenue.c001apk.ui.common.glassSource
 import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
 import app.awavenue.c001apk.ui.common.rememberHapticClick
@@ -104,6 +104,7 @@ import io.github.suqi8.coui.kmp.icon.extended.FileDownloads
 import io.github.suqi8.coui.kmp.icon.extended.Folder
 import io.github.suqi8.coui.kmp.icon.extended.Reply
 import io.github.suqi8.coui.kmp.icon.extended.Settings
+import io.github.suqi8.coui.kmp.squircle.squircleBackground
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.overScrollVertical
 import kotlinx.coroutines.CancellationException
@@ -116,12 +117,17 @@ import kotlinx.coroutines.withContext
  * around it. Every card opens its full list; nothing expands or collapses in place.
  */
 @Composable
-fun MessageScreen(outerPadding: PaddingValues, barSlot: Int) {
+fun MessageScreen(
+    outerPadding: PaddingValues,
+    barSlot: Int,
+    contentBackdrop: LayerBackdrop? = null,
+) {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val backdrop = rememberGlassBackdrop()
+    val ownBackdrop = rememberGlassBackdrop()
+    val backdrop = contentBackdrop ?: ownBackdrop
     val appBarBounds = LocalAppBarBounds.current
 
     val isLogin = app.session.isLogin
@@ -546,9 +552,10 @@ private fun PreviewRow(
     ) {
         NetworkImage(
             avatar,
-            Modifier.size(42.dp).clip(if (circle) CircleShape else rememberSquircleShape(10.dp)),
+            if (circle) Modifier.size(42.dp).clip(CircleShape) else Modifier.size(42.dp),
             contentDescription = title,
             crossfade = false,
+            cornerRadius = if (circle) 0.dp else 10.dp,
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -706,24 +713,24 @@ private fun DownloadPreviewRow(entry: ApkDownloadEntry, onClick: () -> Unit) {
             .padding(vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val iconShape = rememberSquircleShape(9.dp)
         when {
             entry.logo.isNotEmpty() -> NetworkImage(
                 entry.logo,
-                Modifier.size(36.dp).clip(iconShape),
+                Modifier.size(36.dp),
                 contentDescription = entry.appName,
                 crossfade = false,
+                cornerRadius = 9.dp,
             )
-            localIcon != null -> Image(
+            localIcon != null -> SquircleBitmapImage(
                 bitmap = localIcon!!,
+                cornerRadius = 9.dp,
                 contentDescription = entry.appName,
-                modifier = Modifier.size(36.dp).clip(iconShape),
+                modifier = Modifier.size(36.dp),
             )
             else -> Box(
                 Modifier
                     .size(36.dp)
-                    .clip(iconShape)
-                    .background(COUITheme.colorScheme.secondaryContainer),
+                    .squircleBackground(COUITheme.colorScheme.secondaryContainer, 9.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(

@@ -84,19 +84,18 @@ import app.awavenue.c001apk.ui.theme.ChromeDensity
 import io.github.suqi8.coui.kmp.basic.AppBarBlurOverlay
 import io.github.suqi8.coui.kmp.basic.AppBarBlurOverlayDefaults
 import io.github.suqi8.coui.kmp.basic.LocalToolbarBackdropBlurFraction
-import io.github.suqi8.coui.kmp.basic.ProvideAppBarMaterialRecorder
 import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.basic.ScrollToTopPage
 import io.github.suqi8.coui.kmp.basic.TabRowDefaults
 import io.github.suqi8.coui.kmp.basic.TabRowWithContour
 import io.github.suqi8.coui.kmp.basic.TwoRowTopAppBar
 import io.github.suqi8.coui.kmp.basic.TwoRowTopAppBarDefaults
+import io.github.suqi8.coui.kmp.basic.rememberAppBarVeiledBackdrop
 import io.github.suqi8.coui.kmp.basic.rememberTopAppBarState
 import io.github.suqi8.coui.kmp.basic.scrollToTopOnTap
+import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.blur.isBlurEnabled
-import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
-import io.github.suqi8.coui.kmp.blur.rememberLayeredBackdrop
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -187,6 +186,7 @@ fun HomeScreen(
     returnTop: ReturnTopController,
     barSlot: Int,
     onSearchExpandedChange: (Boolean) -> Unit,
+    contentBackdrop: LayerBackdrop? = null,
 ) {
     val app = LocalApp.current
     val settings = app.settings
@@ -285,7 +285,8 @@ fun HomeScreen(
         }
     }
 
-    val backdrop = rememberGlassBackdrop()
+    val ownBackdrop = rememberGlassBackdrop()
+    val backdrop = contentBackdrop ?: ownBackdrop
     val density = LocalDensity.current
     val statusBar = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     // Same profile as the Settings homepage's scroll-driven overlay: the blur is at full strength
@@ -319,16 +320,11 @@ fun HomeScreen(
         edgeToEdge = true,
         topBar = {
             val barContainerColor = COUITheme.colorScheme.surface
-            val barMaterialLayer = if (backdrop != null) {
-                rememberLayerBackdrop(upstream = backdrop)
-            } else {
-                null
-            }
-            val barMaterialBackdrop = if (backdrop != null && barMaterialLayer != null) {
-                rememberLayeredBackdrop(parent = backdrop, overlay = barMaterialLayer)
-            } else {
-                null
-            }
+            val barMaterialBackdrop = rememberAppBarVeiledBackdrop(
+                scrollFraction = materialScrollFraction,
+                containerColor = barContainerColor,
+                backdrop = backdrop,
+            )
             val blurEnabled = isBlurEnabled()
             val activeExtra = if (resultsShown) {
                 TwoRowTopAppBarDefaults.ExtraHeight
@@ -339,8 +335,8 @@ fun HomeScreen(
             val activeFraction = remember(blurEnabled, materialScrollFraction) {
                 if (blurEnabled) materialScrollFraction else { { 0f } }
             }
-            // The material is recorded into its own backdrop first while the rows draw above it,
-            // so search result chips sample the blurred and tinted sheet instead of raw dark cards.
+            // The veil decorator paints the bar's translucent surface ramp inside each sibling
+            // control's own blur pass, avoiding a full-width offscreen material layer and double blur.
             Layout(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -351,37 +347,33 @@ fun HomeScreen(
                         appBarBounds.report(barSlot, it.positionInRoot().y + it.size.height)
                     },
                 content = {
-                    ProvideAppBarMaterialRecorder(barMaterialLayer) {
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            if (resultsShown) {
-                                TwoRowTopAppBar(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    secondRow = { Spacer(Modifier.fillMaxWidth().height(35.dp)) },
-                                    firstRowHeight = TOP_BAR_ROW_HEIGHT,
-                                    secondRowHeight = 35.dp,
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        if (resultsShown) {
+                            TwoRowTopAppBar(
+                                modifier = Modifier.fillMaxWidth(),
+                                secondRow = { Spacer(Modifier.fillMaxWidth().height(35.dp)) },
+                                firstRowHeight = TOP_BAR_ROW_HEIGHT,
+                                secondRowHeight = 35.dp,
+                                containerColor = barContainerColor,
+                                backdrop = backdrop,
+                                scrollFraction = materialScrollFraction,
+                            ) {
+                                Spacer(Modifier.fillMaxWidth().height(TOP_BAR_ROW_HEIGHT))
+                            }
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(if (blurEnabled) Modifier.padding(bottom = materialExtra) else Modifier),
+                            ) {
+                                AppBarBlurOverlay(
+                                    modifier = Modifier.fillMaxSize(),
                                     containerColor = barContainerColor,
                                     backdrop = backdrop,
+                                    extraHeight = materialExtra,
                                     scrollFraction = materialScrollFraction,
-                                    platformRenderer = false,
                                 ) {
-                                    Spacer(Modifier.fillMaxWidth().height(TOP_BAR_ROW_HEIGHT))
-                                }
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .then(if (blurEnabled) Modifier.padding(bottom = materialExtra) else Modifier),
-                                ) {
-                                    AppBarBlurOverlay(
-                                        modifier = Modifier.fillMaxSize(),
-                                        containerColor = barContainerColor,
-                                        backdrop = backdrop,
-                                        extraHeight = materialExtra,
-                                        platformRenderer = false,
-                                        scrollFraction = materialScrollFraction,
-                                    ) {
-                                        Spacer(Modifier.fillMaxSize())
-                                    }
+                                    Spacer(Modifier.fillMaxSize())
                                 }
                             }
                         }
@@ -412,9 +404,11 @@ fun HomeScreen(
                                         layout(placeable.width, visible) { placeable.placeRelative(0, 0) }
                                     }
                                     .drawWithContent {
-                                        val halo = TOP_ROW_HALO.toPx()
-                                        clipRect(-halo, -halo, size.width + halo, size.height + halo) {
-                                            this@drawWithContent.drawContent()
+                                        if (collapseFraction() < 1f || searchFade.value > 0f) {
+                                            val halo = TOP_ROW_HALO.toPx()
+                                            clipRect(-halo, -halo, size.width + halo, size.height + halo) {
+                                                this@drawWithContent.drawContent()
+                                            }
                                         }
                                     },
                             ) {

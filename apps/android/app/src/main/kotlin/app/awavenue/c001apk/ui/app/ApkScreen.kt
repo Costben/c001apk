@@ -138,7 +138,6 @@ import io.github.suqi8.coui.kmp.basic.InfiniteProgressIndicator
 import io.github.suqi8.coui.kmp.basic.ListPopupColumn
 import io.github.suqi8.coui.kmp.basic.LocalToolbarBackdropBlurFraction
 import io.github.suqi8.coui.kmp.basic.PopupPositionProvider
-import io.github.suqi8.coui.kmp.basic.ProvideAppBarMaterialRecorder
 import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.basic.SwipeRevealAction
 import io.github.suqi8.coui.kmp.basic.SwipeRevealBox
@@ -148,12 +147,11 @@ import io.github.suqi8.coui.kmp.basic.TextButton
 import io.github.suqi8.coui.kmp.basic.TextField
 import io.github.suqi8.coui.kmp.basic.TopAppBarDefaults
 import io.github.suqi8.coui.kmp.basic.TwoRowTopAppBarDefaults
+import io.github.suqi8.coui.kmp.basic.rememberAppBarVeiledBackdrop
 import io.github.suqi8.coui.kmp.basic.rememberSwipeRevealState
 import io.github.suqi8.coui.kmp.basic.scrollToTopOnTap
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.blur.isBlurEnabled
-import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
-import io.github.suqi8.coui.kmp.blur.rememberLayeredBackdrop
 import io.github.suqi8.coui.kmp.core.ExperimentalCOUIApi
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Add
@@ -497,16 +495,11 @@ fun ApkScreen(packageName: String) {
                 val activeFraction = remember(blurEnabled, materialScrollFraction) {
                     if (blurEnabled) materialScrollFraction else { { 0f } }
                 }
-                val barMaterialLayer = if (backdrop != null) {
-                    rememberLayerBackdrop(upstream = backdrop)
-                } else {
-                    null
-                }
-                val barMaterialBackdrop = if (backdrop != null && barMaterialLayer != null) {
-                    rememberLayeredBackdrop(parent = backdrop, overlay = barMaterialLayer)
-                } else {
-                    null
-                }
+                val barMaterialBackdrop = rememberAppBarVeiledBackdrop(
+                    scrollFraction = materialScrollFraction,
+                    containerColor = barContainerColor,
+                    backdrop = backdrop,
+                )
                 val hasRetry = detail == null && failure != null && failureKind != ApiFailureKind.Business
                 val hasAddSource = detail == null && failure != null && localApp != null
                 val hasSort = detail != null && commentsOpen
@@ -532,23 +525,20 @@ fun ApkScreen(packageName: String) {
                             }
                         },
                     content = {
-                        ProvideAppBarMaterialRecorder(barMaterialLayer) {
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .then(if (blurEnabled) Modifier.padding(bottom = materialExtra) else Modifier),
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(if (blurEnabled) Modifier.padding(bottom = materialExtra) else Modifier),
+                            ) {
+                                AppBarBlurOverlay(
+                                    modifier = Modifier.fillMaxSize(),
+                                    containerColor = barContainerColor,
+                                    backdrop = backdrop,
+                                    scrollFraction = materialScrollFraction,
+                                    extraHeight = activeExtra,
                                 ) {
-                                    AppBarBlurOverlay(
-                                        modifier = Modifier.fillMaxSize(),
-                                        containerColor = barContainerColor,
-                                        backdrop = backdrop,
-                                        platformRenderer = false,
-                                        scrollFraction = materialScrollFraction,
-                                        extraHeight = activeExtra,
-                                    ) {
-                                        Spacer(Modifier.fillMaxSize())
-                                    }
+                                    Spacer(Modifier.fillMaxSize())
                                 }
                             }
                         }

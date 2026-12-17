@@ -11,17 +11,20 @@ import io.github.suqi8.coui.kmp.squircle.SquircleShape
 import io.github.suqi8.coui.kmp.squircle.isSquircleEnabled
 
 /**
- * COUI's continuous corner as a [CornerBasedShape], for the places that can only take a `Shape`
- * (`clip`, `background`, `border`) instead of the shader-backed modifiers.
+ * Shared factory for COUI's smooth-corner [SquircleShape] so every card, chip, image frame and
+ * tile uses the library's continuous-curvature geometry (and degrades to a plain rounded rectangle
+ * when the system squircle setting is off).
  *
- * Falls back to a plain rounded rectangle wherever the runtime shader is unavailable, matching what
- * `squircleSurface` does for cards, so a card and the artwork inside it never disagree on the
- * corner curve.
+ * For scrolling images and solid containers, prefer [NetworkImage]`(cornerRadius = ...)`,
+ * [SquircleBitmapImage], `squircleBackground`, or `squircleSurface` so corners are rendered on
+ * GPU via SDF shaders with zero offscreen layers and zero `ClipStack_RenderSwMask` CPU masks.
  */
 @Composable
 fun rememberSquircleShape(cornerRadius: Dp): CornerBasedShape {
     val enabled = isSquircleEnabled()
-    return remember(cornerRadius, enabled) { SquircleShape(cornerRadius, squircleEnabled = enabled) }
+    return remember(cornerRadius, enabled) {
+        SquircleShape(cornerRadius = cornerRadius, squircleEnabled = enabled)
+    }
 }
 
 /** Per-corner overload of [rememberSquircleShape], ordered like `RoundedCornerShape`. */
@@ -45,8 +48,9 @@ fun rememberSquircleShape(
 }
 
 /**
- * COUI's continuous-curvature capsule ([CapsuleOutlineShape]), tracing ColorOS 17's arc-plus-easing
- * curve whenever shaders are enabled and falling back to a plain stadium otherwise.
+ * Continuous-curvature capsule [Shape] for pill buttons, counters, and full-radius chips.
+ * Replaces `CircleShape` on horizontal pills so their arcs follow ColorOS 17's segment capsule
+ * curve instead of a plain semicircle.
  */
 @Composable
 fun rememberCapsuleShape(): Shape {

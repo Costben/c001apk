@@ -39,8 +39,8 @@ import app.awavenue.c001apk.platform.InstalledApp
 import app.awavenue.c001apk.platform.installedApps
 import app.awavenue.c001apk.ui.common.AppPullToRefresh
 import app.awavenue.c001apk.ui.common.ReturnTopController
+import app.awavenue.c001apk.ui.common.SquircleBitmapImage
 import app.awavenue.c001apk.ui.common.rememberHapticClick
-import app.awavenue.c001apk.ui.common.rememberSquircleShape
 import app.awavenue.c001apk.ui.common.toImageBitmap
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.Route
@@ -55,7 +55,7 @@ import io.github.suqi8.coui.kmp.basic.SmallTitle
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
-import io.github.suqi8.coui.kmp.squircle.squircleClip
+import io.github.suqi8.coui.kmp.squircle.squircleSurface
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.overScrollVertical
 import kotlinx.coroutines.Dispatchers
@@ -97,21 +97,28 @@ internal fun cardListPosition(index: Int, count: Int): CardListPosition = when {
  * per-corner in the modifier API only.
  */
 @Composable
-internal fun Modifier.groupedCardClip(index: Int, count: Int, radius: Dp = AppCardRadius): Modifier = when {
-    count <= 1 -> squircleClip(radius)
-    index == 0 -> squircleClip(
+internal fun Modifier.groupedCardSurface(
+    index: Int,
+    count: Int,
+    color: androidx.compose.ui.graphics.Color,
+    radius: Dp = AppCardRadius,
+): Modifier = when {
+    count <= 1 -> squircleSurface(color, radius)
+    index == 0 -> squircleSurface(
+        color = color,
         topStart = radius,
         topEnd = radius,
         bottomEnd = 0.dp,
         bottomStart = 0.dp,
     )
-    index == count - 1 -> squircleClip(
+    index == count - 1 -> squircleSurface(
+        color = color,
         topStart = 0.dp,
         topEnd = 0.dp,
         bottomEnd = radius,
         bottomStart = radius,
     )
-    else -> this
+    else -> background(color)
 }
 
 @Composable
@@ -247,7 +254,11 @@ fun AppListPage(
                             itemsIndexed(matched, key = { _, row -> row.app.packageName }) { index, row ->
                                 AppRowItem(
                                     row = row,
-                                    clip = Modifier.groupedCardClip(index, matched.size),
+                                    surfaceModifier = Modifier.groupedCardSurface(
+                                        index = index,
+                                        count = matched.size,
+                                        color = COUITheme.colorScheme.surfaceContainer,
+                                    ),
                                     cardListPosition = cardListPosition(index, matched.size),
                                     modifier = Modifier.animateItem(
                                         fadeInSpec = tween(180),
@@ -269,7 +280,7 @@ fun AppListPage(
 @Composable
 private fun AppRowItem(
     row: AppRow,
-    clip: Modifier,
+    surfaceModifier: Modifier,
     cardListPosition: CardListPosition,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
@@ -280,20 +291,18 @@ private fun AppRowItem(
         // reads as one long card while each row still composes and recycles on its own.
         modifier = modifier
             .padding(horizontal = 12.dp)
-            .then(clip)
-            .background(COUITheme.colorScheme.surfaceContainer),
+            .then(surfaceModifier),
         cardListPosition = cardListPosition,
         showDivider = true,
         centerStartAction = true,
         insideMargin = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
         startAction = if (icon != null) {
             {
-                Image(
+                SquircleBitmapImage(
                     bitmap = icon,
+                    cornerRadius = 10.dp,
                     contentDescription = null,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(rememberSquircleShape(10.dp)),
+                    modifier = Modifier.size(40.dp),
                 )
             }
         } else {
