@@ -182,6 +182,8 @@ private const val TOPIC_SORT_KEY = "topic-sort"
 private enum class TopicSortType(val label: String) {
     Default("默认"),
     Dateline("最新"),
+    // [topic-hot-sort] 对齐 Flutter 版的第三个排序；上游 Kotlin 重写时遗漏。
+    Hot("热度"),
 }
 
 /**
@@ -1014,6 +1016,8 @@ private fun sortOptionUrl(raw: String): String {
 private fun discussUrl(id: String, sort: TopicSortType) = when (sort) {
     TopicSortType.Default -> "/page?url=/product/feedList?type=feed&id=$id&ignoreEntityById=1"
     TopicSortType.Dateline -> "/page?url=/product/feedList?type=feed&id=$id&ignoreEntityById=1&listType=dateline_desc"
+    // [topic-hot-sort] rank_score 即官方「热度」；此排序不带 ignoreEntityById。
+    TopicSortType.Hot -> "/page?url=/product/feedList?type=feed&id=$id&listType=rank_score"
 }
 
 private fun discussTitle(sort: TopicSortType) = sort.label
