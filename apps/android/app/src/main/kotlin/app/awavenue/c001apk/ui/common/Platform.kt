@@ -22,11 +22,24 @@ fun Context.copyText(text: String, hint: String = "已复制") {
     toast(hint)
 }
 
+// [external-link-fix] 正确区分协议相对 / 外部 App scheme / 站内相对路径，避免站外链接被拼到 coolapk 域名后打不开。
 fun Context.openBrowser(url: String) {
     if (url.isEmpty()) return
-    val target = if (url.startsWith("http")) url else "https://www.coolapk.com$url"
-    runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target))) }
-        .onFailure { toast("没有可用的浏览器") }
+    val target = when {
+        url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true) -> url
+        url.startsWith("//") -> "https:$url"
+        url.contains("://") -> url
+        else -> "https://www.coolapk.com$url"
+    }
+    val opened = runCatching {
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
+    }.isSuccess
+    // 外部 App scheme 没有对应 App（如未装闲鱼）：降级把 scheme 换成 https 打开 H5。
+    if (!opened && target.contains("://") && !target.startsWith("http")) {
+        val fallback = target.replace(Regex("^[A-Za-z][A-Za-z0-9+.-]*://"), "https://")
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallback))) }
+            .onFailure { toast("没有可用的浏览器或应用") }
+    }
 }
 
 fun Context.shareText(text: String, subject: String? = null) {
