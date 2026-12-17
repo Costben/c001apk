@@ -25,8 +25,19 @@ fun SettingsBrowseScreen() {
                 ArrowPreference(
                     title = "底栏编辑",
                     summary = "自定义底栏显示的常用入口与排列顺序",
-                    cardListPosition = CardListPosition.Full,
+                    cardListPosition = CardListPosition.Head,
                     onClick = rememberHapticClick { navigator.push(Route.SettingsBottomBar) },
+                )
+                SwitchPreference(
+                    title = "首页顶栏单行显示",
+                    summary = if (settings.singleRowHomeTopBar) {
+                        "当前为单行显示：分类标签栏嵌入顶栏（长按标签仍可编辑）"
+                    } else {
+                        "当前为双行显示：分类标签栏独立显示在第二行"
+                    },
+                    checked = settings.singleRowHomeTopBar,
+                    onCheckedChange = settings::updateSingleRowHomeTopBar,
+                    cardListPosition = CardListPosition.Tail,
                 )
             }
         }

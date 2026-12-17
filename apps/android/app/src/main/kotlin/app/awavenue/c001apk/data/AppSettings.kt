@@ -177,6 +177,9 @@ class AppSettings(context: Context) {
     var showHomeTopics by mutableStateOf(prefs.getBoolean(KEY_SHOW_HOME_TOPICS, true))
         private set
 
+    var singleRowHomeTopBar by mutableStateOf(prefs.getBoolean(KEY_SINGLE_ROW_HOME_TOP_BAR, false))
+        private set
+
     var hapticFeedback by mutableStateOf(prefs.getBoolean(KEY_HAPTIC_FEEDBACK, true))
         private set
 
@@ -361,6 +364,9 @@ class AppSettings(context: Context) {
     fun updateShowHomeTopics(value: Boolean) =
         put { putBoolean(KEY_SHOW_HOME_TOPICS, value) }.also { showHomeTopics = value }
 
+    fun updateSingleRowHomeTopBar(value: Boolean) =
+        put { putBoolean(KEY_SINGLE_ROW_HOME_TOP_BAR, value) }.also { singleRowHomeTopBar = value }
+
     fun updateHapticFeedback(value: Boolean) =
         put { putBoolean(KEY_HAPTIC_FEEDBACK, value) }.also { hapticFeedback = value }
 
@@ -513,6 +519,7 @@ class AppSettings(context: Context) {
         showHomeCarousel = prefs.getBoolean(KEY_SHOW_HOME_CAROUSEL, true)
         showHomeChannels = prefs.getBoolean(KEY_SHOW_HOME_CHANNELS, true)
         showHomeTopics = prefs.getBoolean(KEY_SHOW_HOME_TOPICS, true)
+        singleRowHomeTopBar = prefs.getBoolean(KEY_SINGLE_ROW_HOME_TOP_BAR, false)
         hapticFeedback = prefs.getBoolean(KEY_HAPTIC_FEEDBACK, true)
         customHaptics = prefs.getBoolean(KEY_CUSTOM_HAPTICS, false)
         reverseHapticEffects = prefs.getBoolean(KEY_REVERSE_HAPTIC_EFFECTS, false)
@@ -671,6 +678,7 @@ class AppSettings(context: Context) {
         const val KEY_SHOW_HOME_CAROUSEL = "showHomeCarousel"
         const val KEY_SHOW_HOME_CHANNELS = "showHomeChannels"
         const val KEY_SHOW_HOME_TOPICS = "showHomeTopics"
+        const val KEY_SINGLE_ROW_HOME_TOP_BAR = "singleRowHomeTopBar"
         const val KEY_HAPTIC_FEEDBACK = "hapticFeedback"
         const val KEY_CUSTOM_HAPTICS = "customHaptics"
         const val KEY_REVERSE_HAPTIC_EFFECTS = "reverseHapticEffects"

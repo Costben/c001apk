@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.draw.clip
@@ -40,6 +42,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -54,6 +57,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
@@ -95,6 +99,7 @@ import io.github.suqi8.coui.kmp.basic.TwoRowTopAppBarDefaults
 import io.github.suqi8.coui.kmp.basic.rememberAppBarVeiledBackdrop
 import io.github.suqi8.coui.kmp.basic.rememberTopAppBarState
 import io.github.suqi8.coui.kmp.basic.scrollToTopOnTap
+import io.github.suqi8.coui.kmp.blur.Backdrop
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.blur.isBlurEnabled
@@ -239,17 +244,22 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     // Only the top row collapses. The limit is exactly its height, so the tab row stays pinned
     // under the status bar once the header has scrolled away.
+    val singleRowTopBar = settings.singleRowHomeTopBar
     val topRowHeightPx = with(LocalDensity.current) { TOP_BAR_ROW_HEIGHT.toPx() }
     // How far the list has actually moved below its top. The top row's own collapse is not part of
     // it: pulling the row back down moves nothing in the list, so the material must not fade there.
     val scrolledPx = remember { mutableFloatStateOf(0f) }
     val scrollBehavior = rememberTopRowScrollBehavior(
-        rememberTopAppBarState(initialHeightOffsetLimit = -topRowHeightPx),
+        rememberTopAppBarState(initialHeightOffsetLimit = if (singleRowTopBar) 0f else -topRowHeightPx),
         scrolledPx,
     )
     SideEffect {
-        // The saved state keeps the limit it was created with, so a density change has to reapply it.
-        scrollBehavior.state.heightOffsetLimit = -topRowHeightPx
+        // The saved state keeps the limit it was created with, so a density or layout-mode change
+        // has to reapply it; single-row mode pins the bar instead of collapsing its only row.
+        scrollBehavior.state.heightOffsetLimit = if (singleRowTopBar) 0f else -topRowHeightPx
+        if (singleRowTopBar && scrollBehavior.state.heightOffset != 0f) {
+            scrollBehavior.state.heightOffset = 0f
+        }
     }
     BindTopRowScrollReset(scrollBehavior, scrolledPx, enabled = !searchExpanded)
     LaunchedEffect(returnTop, scrollBehavior, scrolledPx) {
@@ -259,9 +269,9 @@ fun HomeScreen(
     }
     // Collapse state is read from [collapseFraction] inside layout, draw and the material, never
     // during composition: a scroll frame must move the row without recomposing the pager.
-    val collapseFraction: () -> Float = remember(scrollBehavior, topRowHeightPx) {
+    val collapseFraction: () -> Float = remember(scrollBehavior, topRowHeightPx, singleRowTopBar) {
         {
-            if (topRowHeightPx > 0f) {
+            if (!singleRowTopBar && topRowHeightPx > 0f) {
                 (-scrollBehavior.state.heightOffset).coerceIn(0f, topRowHeightPx) / topRowHeightPx
             } else {
                 0f
@@ -444,39 +454,99 @@ fun HomeScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Box(Modifier.fillMaxWidth()) {
-                                        // COUI's toolbar search: the round key stretches left into the field
-                                        // and splits off the 取消 capsule, all inside this row. Transparent
-                                        // gradient = embedded, so it rides on the material drawn above.
-                                        InPlaceSearchBar(
-                                            state = search,
-                                            backdrop = barMaterialBackdrop ?: backdrop,
-                                            extraActions = { NotificationBell() },
-                                        )
-                                        // The library's Android 14+ bar draws its title from a string and
-                                        // drops titleContent, so the avatar is laid over the empty title slot
-                                        // instead — and leaves with the field the way that title does.
-                                        androidx.compose.animation.AnimatedVisibility(
-                                            visible = !searchExpanded,
-                                            modifier = Modifier
-                                                .align(Alignment.CenterStart)
-                                                .padding(start = 16.dp),
-                                            enter = fadeIn(tween(120)),
-                                            exit = fadeOut(tween(120)),
-                                        ) {
-                                            ChromeDensity {
-                                                NetworkImage(
-                                                    app.session.userAvatar,
-                                                    Modifier
-                                                        .size(34.dp)
-                                                        .clip(CircleShape)
-                                                        .clickable(onClick = openProfile),
-                                                    contentDescription = "我的",
-                                                )
+                                        if (singleRowTopBar) {
+                                            // Lock the resting width while search expands so collapsing the
+                                            // right-hand action buttons never stretches the fading capsule.
+                                            var restingTabsWidthPx by remember { mutableIntStateOf(0) }
+                                            InPlaceSearchBar(
+                                                state = search,
+                                                backdrop = barMaterialBackdrop ?: backdrop,
+                                                extraActions = { NotificationBell() },
+                                                titleContent = {
+                                                    val barDensity = LocalDensity.current
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(44.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
+                                                        NetworkImage(
+                                                            app.session.userAvatar,
+                                                            Modifier
+                                                                .size(34.dp)
+                                                                .clip(CircleShape)
+                                                                .clickable(enabled = !searchExpanded, onClick = openProfile),
+                                                            contentDescription = "我的",
+                                                        )
+                                                        Spacer(Modifier.width(8.dp))
+                                                        Box(
+                                                            modifier = (
+                                                                if (searchExpanded && restingTabsWidthPx > 0) {
+                                                                    Modifier
+                                                                        .widthIn(max = with(barDensity) { restingTabsWidthPx.toDp() })
+                                                                        .fillMaxWidth()
+                                                                } else {
+                                                                    Modifier
+                                                                        .weight(1f)
+                                                                        .onSizeChanged { restingTabsWidthPx = it.width }
+                                                                }
+                                                                ).then(
+                                                                if (!searchExpanded) Modifier.longPressAnywhere(openTabEditor) else Modifier,
+                                                            ),
+                                                            contentAlignment = Alignment.CenterStart,
+                                                        ) {
+                                                            if (!segmentsGone) {
+                                                                HomeTabSegmentBar(
+                                                                    tabs = tabs,
+                                                                    selectedTabIndex = selectedTabIndex,
+                                                                    onTabSelected = {
+                                                                        if (it == selectedTabIndex) returnTop.requestReturn()
+                                                                        scope.launch { pagerState.animateScrollToPage(it) }
+                                                                    },
+                                                                    backdrop = barMaterialBackdrop ?: backdrop,
+                                                                )
+                                                            }
+                                                        }
+                                                        Spacer(Modifier.width(6.dp))
+                                                    }
+                                                },
+                                            )
+                                        } else {
+                                            // COUI's toolbar search: the round key stretches left into the field
+                                            // and splits off the 取消 capsule, all inside this row. Transparent
+                                            // gradient = embedded, so it rides on the material drawn above.
+                                            InPlaceSearchBar(
+                                                state = search,
+                                                backdrop = barMaterialBackdrop ?: backdrop,
+                                                extraActions = { NotificationBell() },
+                                            )
+                                            // The library's Android 14+ bar draws its title from a string and
+                                            // drops titleContent, so the avatar is laid over the empty title slot
+                                            // instead — and leaves with the field the way that title does.
+                                            androidx.compose.animation.AnimatedVisibility(
+                                                visible = !searchExpanded,
+                                                modifier = Modifier
+                                                    .align(Alignment.CenterStart)
+                                                    .padding(start = 16.dp),
+                                                enter = fadeIn(tween(120)),
+                                                exit = fadeOut(tween(120)),
+                                            ) {
+                                                ChromeDensity {
+                                                    NetworkImage(
+                                                        app.session.userAvatar,
+                                                        Modifier
+                                                            .size(34.dp)
+                                                            .clip(CircleShape)
+                                                            .clickable(onClick = openProfile),
+                                                        contentDescription = "我的",
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
+                            if (!singleRowTopBar || resultsShown) {
                             // The segments only fade while the search is open; their slot keeps its height,
                             // so the bar and the pages under it stay exactly where they were. Once faded
                             // they leave composition, and taps in the slot reach the history underneath.
@@ -485,7 +555,7 @@ fun HomeScreen(
                                     .fillMaxWidth()
                                     .height(TabRowDefaults.TabRowWithContourHeight + TAB_ROW_VERTICAL_PADDING * 2),
                             ) {
-                            if (!segmentsGone) {
+                            if (!singleRowTopBar && !segmentsGone) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -507,25 +577,15 @@ fun HomeScreen(
                                         .padding(vertical = TAB_ROW_VERTICAL_PADDING)
                                         .height(TabRowDefaults.TabRowWithContourHeight),
                                 ) {
-                                    CappedChromeFontDensity {
-                                        TabRowWithContour(
-                                            tabs = tabs.map { it.label },
-                                            selectedTabIndex = selectedTabIndex,
-                                            onTabSelected = {
-                                                if (it == selectedTabIndex) returnTop.requestReturn()
-                                                scope.launch { pagerState.animateScrollToPage(it) }
-                                            },
-                                            modifier = Modifier.fillMaxWidth(),
-                                            // COUI's transparent blur highlight: the capsule blurs the page
-                                            // under it, with the library's own colours and indicator material.
-                                            // Six labels have to share the narrower capsule: COUI's 52dp floor and
-                                            // 12dp segment padding overflow it, so the segments give up some of
-                                            // both instead of the capsule growing.
-                                            minWidth = 44.dp,
-                                            segmentPadding = 8.dp,
-                                            backdrop = barMaterialBackdrop ?: backdrop,
-                                        )
-                                    }
+                                    HomeTabSegmentBar(
+                                        tabs = tabs,
+                                        selectedTabIndex = selectedTabIndex,
+                                        onTabSelected = {
+                                            if (it == selectedTabIndex) returnTop.requestReturn()
+                                            scope.launch { pagerState.animateScrollToPage(it) }
+                                        },
+                                        backdrop = barMaterialBackdrop ?: backdrop,
+                                    )
                                 }
                             }
                             }
@@ -551,6 +611,7 @@ fun HomeScreen(
                                         backdrop = barMaterialBackdrop ?: backdrop,
                                     )
                                 }
+                            }
                             }
                             }
                         }
@@ -670,6 +731,27 @@ fun HomeScreen(
                 showTabEditor = false
             },
             onDismiss = { showTabEditor = false },
+        )
+    }
+}
+
+@Composable
+private fun HomeTabSegmentBar(
+    tabs: List<HomeTab>,
+    selectedTabIndex: Int,
+    onTabSelected: (Int) -> Unit,
+    backdrop: Backdrop?,
+) {
+    // Keep minWidth/padding compact so multi-tab labels fit or scroll cleanly inside the capsule.
+    CappedChromeFontDensity {
+        TabRowWithContour(
+            tabs = tabs.map { it.label },
+            selectedTabIndex = selectedTabIndex,
+            onTabSelected = onTabSelected,
+            modifier = Modifier.fillMaxWidth(),
+            minWidth = 44.dp,
+            segmentPadding = 8.dp,
+            backdrop = backdrop,
         )
     }
 }
