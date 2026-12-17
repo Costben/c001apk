@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -41,13 +42,15 @@ import androidx.compose.ui.zIndex
 import app.awavenue.c001apk.data.normalizeHomeTabOrder
 import app.awavenue.c001apk.ui.LocalApp
 import app.awavenue.c001apk.ui.common.AppIcons
+import app.awavenue.c001apk.ui.common.appDialogButtonColors
 import app.awavenue.c001apk.ui.common.rememberCapsuleShape
 import app.awavenue.c001apk.ui.common.rememberHapticClick
 import app.awavenue.c001apk.ui.common.rememberSquircleShape
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Switch
 import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.basic.TextButton
+import io.github.suqi8.coui.kmp.layout.DialogButtonBar
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
 import io.github.suqi8.coui.kmp.overlay.OverlayDialog
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.roundToInt
@@ -93,11 +96,31 @@ fun HomeTabEditorDialog(
         }
     }
 
+    var visible by remember { mutableStateOf(false) }
+    var pendingConfirm by remember { mutableStateOf<Triple<List<String>, Set<String>, String>?>(null) }
+    LaunchedEffect(Unit) { visible = true }
+    val dismiss = { visible = false }
+
+    val onCancelClick = rememberHapticClick(enabled = visible) { dismiss() }
+    val onConfirmClick = rememberHapticClick(enabled = visible) {
+        val resolvedDefault = resolveDefaultHomeTab(draftDefault, draftOrder, draftHidden)
+        pendingConfirm = Triple(draftOrder, draftHidden, resolvedDefault)
+        dismiss()
+    }
+
     OverlayDialog(
-        show = true,
+        show = visible,
         title = "编辑首页 tab",
         summary = "拖动左侧手柄排序，点选首页图标设为启动页，长按 tab 栏可再次编辑",
-        onDismissRequest = onDismiss,
+        onDismissRequest = dismiss,
+        onDismissFinished = {
+            val result = pendingConfirm
+            if (result != null) {
+                onConfirm(result.first, result.second, result.third)
+            } else {
+                onDismiss()
+            }
+        },
     ) {
         Column(Modifier.fillMaxWidth()) {
             Column(
@@ -285,23 +308,16 @@ fun HomeTabEditorDialog(
                     style = COUITheme.textStyles.footnote1,
                 )
             }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
-                    text = "取消",
-                    onClick = rememberHapticClick(onClick = onDismiss),
-                )
-                TextButton(
+            DialogButtonBar(
+                negative = DialogButtonBarAction(text = "取消", onClick = onCancelClick),
+                positive = DialogButtonBarAction(
                     text = "确定",
-                    onClick = rememberHapticClick {
-                        val resolvedDefault = resolveDefaultHomeTab(draftDefault, draftOrder, draftHidden)
-                        onConfirm(draftOrder, draftHidden, resolvedDefault)
-                    },
-                )
-            }
+                    recommended = true,
+                    onClick = onConfirmClick,
+                ),
+                colors = appDialogButtonColors(),
+                modifier = Modifier.padding(top = 8.dp),
+            )
         }
     }
 }
