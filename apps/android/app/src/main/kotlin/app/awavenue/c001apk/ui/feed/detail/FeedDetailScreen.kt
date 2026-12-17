@@ -1,6 +1,7 @@
 package app.awavenue.c001apk.ui.feed.detail
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -389,48 +391,35 @@ fun FeedDetailScreen(id: String, preview: Entity? = null, replyId: String = "") 
     ) { innerPadding ->
         CompositionLocalProvider(LocalBackdrop provides backdrop) {
             Box(Modifier.fillMaxSize().glassSource(backdrop)) {
-                when (val status = viewModel.feedStatus) {
-                    // The page grows out of the tapped card, so it shows that card's post until the full
-                    // one arrives instead of an empty page with a spinner.
-                    ListStatus.Loading -> if (preview == null) {
-                        CenterBox(innerPadding) { InfiniteProgressIndicator() }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                top = innerPadding.calculateTopPadding(),
-                                bottom = innerPadding.calculateBottomPadding() + 16.dp,
+                val activeFeed = viewModel.feed ?: preview
+                val isLoadingFeed = viewModel.feedStatus == ListStatus.Loading
+                val showFeedList = viewModel.feedStatus == ListStatus.Content || (isLoadingFeed && preview != null)
+                val showReplySkeleton = isLoadingFeed || viewModel.replyStatus == ListStatus.Loading
+                val replyRevealAlpha = remember(id) { Animatable(if (showReplySkeleton) 0f else 1f) }
+                val replyCrossfading by remember(replyRevealAlpha) {
+                    derivedStateOf { replyRevealAlpha.value < 0.999f }
+                }
+                val keepReplyShimmer = showFeedList && (showReplySkeleton || replyCrossfading)
+                val replyShimmerProgress = if (keepReplyShimmer) rememberReplyShimmerProgress() else null
+                val replyShimmerColors = if (keepReplyShimmer) rememberReplyShimmerColors() else null
+                LaunchedEffect(id, showReplySkeleton) {
+                    if (showReplySkeleton) {
+                        if (replyRevealAlpha.value != 0f) replyRevealAlpha.snapTo(0f)
+                    } else if (replyRevealAlpha.value < 1f) {
+                        replyRevealAlpha.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(
+                                durationMillis = ReplyRevealDurationMs,
+                                easing = LinearOutSlowInEasing,
                             ),
-                            userScrollEnabled = false,
-                        ) {
-                            item(contentType = "feed") {
-                                FeedDetailBody(preview, Modifier.padding(horizontal = CardPadding))
-                            }
-                            item(contentType = "reply-state") { ReplyStateBox { InfiniteProgressIndicator() } }
-                        }
-                    }
-
-                    ListStatus.Empty -> CenterBox(innerPadding) {
-                        EmptyState(
-                            title = "暂无内容",
-                            actionText = "刷新",
-                            onActionClick = { viewModel.loadFeed() },
                         )
                     }
+                }
 
-                    is ListStatus.Error -> {
-                        val challenge = viewModel.feedFailureKind in setOf(ApiFailureKind.Captcha, ApiFailureKind.Authentication)
-                        CenterBox(innerPadding) {
-                            EmptyState(
-                                title = status.message,
-                                actionText = if (challenge) "验证" else "重试",
-                                onActionClick = { viewModel.loadFeed(verify = challenge) },
-                            )
-                        }
-                    }
-
-                    ListStatus.Content -> {
-                        val feed = viewModel.feed ?: return@Box
+                when {
+                    showFeedList && activeFeed != null -> {
+                        // Keep the preview post and loaded full post inside the same LazyColumn slot
+                        // so upgrading preview -> detail never tears down or flashes FeedDetailBody / ImageGrid.
                         AppPullToRefresh(
                             isRefreshing = viewModel.isRefreshing,
                             onRefresh = viewModel::refreshReplies,
@@ -447,105 +436,181 @@ fun FeedDetailScreen(id: String, preview: Entity? = null, replyId: String = "") 
                                     top = innerPadding.calculateTopPadding(),
                                     bottom = innerPadding.calculateBottomPadding() + 16.dp,
                                 ),
+                                userScrollEnabled = !isLoadingFeed,
                             ) {
-                                feedBody(feed, viewModel, showSource)
+                                feedBody(activeFeed, viewModel, showSource)
                                 item(key = "reply-header", contentType = "reply-header") {
-                                    ReplyHeader(viewModel)
+                                    ReplyHeader(viewModel, previewFeed = activeFeed)
                                 }
-                                when (val replyStatus = viewModel.replyStatus) {
-                                    ListStatus.Loading -> item(contentType = "reply-state") {
-                                        ReplyStateBox { InfiniteProgressIndicator() }
-                                    }
-                                    ListStatus.Empty -> item(contentType = "reply-state") {
-                                        ReplyStateBox { Text("暂无内容") }
-                                    }
-                                    is ListStatus.Error -> item(contentType = "reply-state") {
-                                        ReplyStateBox(onClick = viewModel::refreshReplies) { Text(replyStatus.message) }
-                                    }
-                                    ListStatus.Content -> {
+                                if (showReplySkeleton) {
+                                    if (replyShimmerProgress != null && replyShimmerColors != null) {
                                         itemsIndexed(
-                                            viewModel.replies,
-                                            key = { index, reply ->
-                                                reply.entityId.takeIf { it.isNotEmpty() }?.let { "r:$it" } ?: "reply-$index"
-                                            },
-                                            contentType = { _, item ->
-                                                if (item.entityType == "feed") "feed-comment" else "reply"
-                                            },
-                                        ) { _, reply ->
-                                            if (reply.entityType == "feed") {
-                                                FeedCard(
-                                                    feed = reply,
-                                                    modifier = Modifier.padding(horizontal = CardPadding),
-                                                )
+                                            DetailReplySkeletonSpecs,
+                                            key = { index, _ -> "reply-skeleton-$index" },
+                                            contentType = { _, _ -> "reply-skeleton" },
+                                        ) { _, spec ->
+                                            ReplySkeletonRow(
+                                                spec = spec,
+                                                shimmerProgress = replyShimmerProgress,
+                                                shimmerColors = replyShimmerColors,
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    when (val replyStatus = viewModel.replyStatus) {
+                                        ListStatus.Loading -> Unit
+                                        ListStatus.Empty -> item(key = "reply-empty", contentType = "reply-state") {
+                                            if (replyCrossfading && replyShimmerProgress != null && replyShimmerColors != null) {
+                                                Box(Modifier.fillMaxWidth()) {
+                                                    ReplyStateBox(
+                                                        modifier = Modifier.graphicsLayer { alpha = replyRevealAlpha.value },
+                                                    ) { Text("暂无内容") }
+                                                    ReplySkeletonFadeOutStack(
+                                                        specs = DetailReplySkeletonSpecs,
+                                                        shimmerProgress = replyShimmerProgress,
+                                                        shimmerColors = replyShimmerColors,
+                                                        alphaProvider = { 1f - replyRevealAlpha.value },
+                                                    )
+                                                }
                                             } else {
-                                                val highlight = remember { Animatable(0f) }
-                                                if (reply.id == viewModel.highlightReplyId) {
-                                                    LaunchedEffect(Unit) {
-                                                        highlight.snapTo(1f)
-                                                        delay(1200)
-                                                        highlight.animateTo(0f, tween(600))
-                                                        viewModel.onAnchorHighlighted()
+                                                ReplyStateBox { Text("暂无内容") }
+                                            }
+                                        }
+                                        is ListStatus.Error -> item(contentType = "reply-state") {
+                                            ReplyStateBox(onClick = viewModel::refreshReplies) { Text(replyStatus.message) }
+                                        }
+                                        ListStatus.Content -> {
+                                            itemsIndexed(
+                                                viewModel.replies,
+                                                key = { index, reply ->
+                                                    reply.entityId.takeIf { it.isNotEmpty() }?.let { "r:$it" } ?: "reply-$index"
+                                                },
+                                                contentType = { _, item ->
+                                                    if (item.entityType == "feed") "feed-comment" else "reply"
+                                                },
+                                            ) { index, reply ->
+                                                ReplyRevealCrossfadeContainer(
+                                                    crossfading = replyCrossfading,
+                                                    revealAlpha = { replyRevealAlpha.value },
+                                                    skeletonSpec = DetailReplySkeletonSpecs.getOrNull(index),
+                                                    shimmerProgress = replyShimmerProgress,
+                                                    shimmerColors = replyShimmerColors,
+                                                ) {
+                                                    if (reply.entityType == "feed") {
+                                                        FeedCard(
+                                                            feed = reply,
+                                                            modifier = Modifier.padding(horizontal = CardPadding),
+                                                        )
+                                                    } else {
+                                                        val highlight = remember { Animatable(0f) }
+                                                        if (reply.id == viewModel.highlightReplyId) {
+                                                            LaunchedEffect(Unit) {
+                                                                highlight.snapTo(1f)
+                                                                delay(1200)
+                                                                highlight.animateTo(0f, tween(600))
+                                                                viewModel.onAnchorHighlighted()
+                                                            }
+                                                        }
+                                                        val highlightColor = COUITheme.colorScheme.primary
+                                                        Column(
+                                                            Modifier
+                                                                .fillMaxWidth()
+                                                                .drawBehind {
+                                                                    drawRect(highlightColor.copy(alpha = 0.12f * highlight.value))
+                                                                }
+                                                                .padding(vertical = 5.dp),
+                                                        ) {
+                                                            ReplyCard(
+                                                                reply = reply,
+                                                                onOpenFeed = {
+                                                                    val url = reply.url.ifEmpty { "${Protocol.URL_COOLAPK}/feed/$id" }
+                                                                    navigator.push(Route.Web(url))
+                                                                },
+                                                                isTopReply = reply.id == viewModel.pinnedReplyId,
+                                                                canPin = viewModel.feedUid.isNotEmpty() &&
+                                                                    viewModel.feedUid == app.session.uid,
+                                                                onTogglePin = {
+                                                                    val pinned = viewModel.pinnedReplyId == reply.id
+                                                                    viewModel.onTogglePinReply(reply.id, !pinned)
+                                                                },
+                                                                onBlock = viewModel::onBlockReply,
+                                                                onReply = { replyId, username, _ ->
+                                                                    replyTarget = ReplyTarget(
+                                                                        id = replyId,
+                                                                        type = "reply",
+                                                                        title = username,
+                                                                        feedType = "feed",
+                                                                    )
+                                                                },
+                                                                onDelete = viewModel::onDeleteReply,
+                                                                onLike = { replyId, liked ->
+                                                                    viewModel.onLike(replyId, liked, isFeed = false)
+                                                                },
+                                                                onShowReplies = {
+                                                                    navigator.push(
+                                                                        Route.Reply2Reply(
+                                                                            id = it.id,
+                                                                            replyId = viewModel.id,
+                                                                            originUid = it.uid,
+                                                                            origin = it,
+                                                                        ),
+                                                                    )
+                                                                },
+                                                            )
+                                                        }
                                                     }
                                                 }
-                                                val highlightColor = COUITheme.colorScheme.primary
-                                                Column(
-                                                    Modifier
-                                                        .fillMaxWidth()
-                                                        .drawBehind {
-                                                            drawRect(highlightColor.copy(alpha = 0.12f * highlight.value))
-                                                        }
-                                                        .padding(vertical = 5.dp),
-                                                ) {
-                                                    ReplyCard(
-                                                        reply = reply,
-                                                        onOpenFeed = {
-                                                            val url = reply.url.ifEmpty { "${Protocol.URL_COOLAPK}/feed/$id" }
-                                                            navigator.push(Route.Web(url))
-                                                        },
-                                                        isTopReply = reply.id == viewModel.pinnedReplyId,
-                                                        canPin = viewModel.feedUid.isNotEmpty() &&
-                                                            viewModel.feedUid == app.session.uid,
-                                                        onTogglePin = {
-                                                            val pinned = viewModel.pinnedReplyId == reply.id
-                                                            viewModel.onTogglePinReply(reply.id, !pinned)
-                                                        },
-                                                        onBlock = viewModel::onBlockReply,
-                                                        onReply = { replyId, username, _ ->
-                                                            replyTarget = ReplyTarget(
-                                                                id = replyId,
-                                                                type = "reply",
-                                                                title = username,
-                                                                feedType = "feed",
-                                                            )
-                                                        },
-                                                        onDelete = viewModel::onDeleteReply,
-                                                        onLike = { replyId, liked ->
-                                                            viewModel.onLike(replyId, liked, isFeed = false)
-                                                        },
-                                                        onShowReplies = {
-                                                            navigator.push(
-                                                                Route.Reply2Reply(
-                                                                    id = it.id,
-                                                                    replyId = viewModel.id,
-                                                                    originUid = it.uid,
-                                                                    origin = it,
-                                                                ),
-                                                            )
-                                                        },
+                                            }
+                                            if (
+                                                replyCrossfading &&
+                                                viewModel.replies.size < DetailReplySkeletonSpecs.size &&
+                                                replyShimmerProgress != null &&
+                                                replyShimmerColors != null
+                                            ) {
+                                                item(key = "reply-skeleton-tail", contentType = "reply-skeleton") {
+                                                    ReplySkeletonFadeOutStack(
+                                                        specs = DetailReplySkeletonSpecs.drop(viewModel.replies.size),
+                                                        shimmerProgress = replyShimmerProgress,
+                                                        shimmerColors = replyShimmerColors,
+                                                        alphaProvider = { 1f - replyRevealAlpha.value },
                                                     )
                                                 }
                                             }
-                                        }
-                                        item(contentType = "footer") {
-                                            // Reaching the footer asks for the next page, as upstream's footer does.
-                                            // The scroll trigger alone misses a list that already ends on screen:
-                                            // it never changes from "near the end", so it never fires again.
-                                            LaunchedEffect(viewModel.replies) { viewModel.loadMoreReplies() }
-                                            ReplyFooter(viewModel.replyFooter, viewModel::retryReplyFooter)
+                                            item(contentType = "footer") {
+                                                // Reaching the footer asks for the next page, as upstream's footer does.
+                                                // The scroll trigger alone misses a list that already ends on screen:
+                                                // it never changes from "near the end", so it never fires again.
+                                                LaunchedEffect(viewModel.replies) { viewModel.loadMoreReplies() }
+                                                ReplyFooter(viewModel.replyFooter, viewModel::retryReplyFooter)
+                                            }
                                         }
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    viewModel.feedStatus == ListStatus.Loading -> {
+                        CenterBox(innerPadding) { InfiniteProgressIndicator() }
+                    }
+
+                    viewModel.feedStatus == ListStatus.Empty -> CenterBox(innerPadding) {
+                        EmptyState(
+                            title = "暂无内容",
+                            actionText = "刷新",
+                            onActionClick = { viewModel.loadFeed() },
+                        )
+                    }
+
+                    viewModel.feedStatus is ListStatus.Error -> {
+                        val status = viewModel.feedStatus as ListStatus.Error
+                        val challenge = viewModel.feedFailureKind in setOf(ApiFailureKind.Captcha, ApiFailureKind.Authentication)
+                        CenterBox(innerPadding) {
+                            EmptyState(
+                                title = status.message,
+                                actionText = if (challenge) "验证" else "重试",
+                                onActionClick = { viewModel.loadFeed(verify = challenge) },
+                            )
                         }
                     }
                 }
@@ -641,7 +706,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.feedBody(
         null
     }
     if (viewModel.articles.isEmpty()) {
-        item(contentType = "feed") {
+        item(key = "feed", contentType = "feed") {
             FeedDetailBody(
                 feed = feed,
                 modifier = Modifier.padding(horizontal = CardPadding),
@@ -672,8 +737,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.feedBody(
 }
 
 @Composable
-private fun ReplyHeader(viewModel: FeedDetailViewModel) {
-    val isVoteFeed = viewModel.feed?.isVoteFeed == true
+private fun ReplyHeader(
+    viewModel: FeedDetailViewModel,
+    previewFeed: Entity? = null,
+) {
+    val activeFeed = viewModel.feed ?: previewFeed
+    val isVoteFeed = activeFeed?.isVoteFeed == true
+    val count = viewModel.replyCount.ifEmpty { activeFeed?.replyNum.orEmpty() }
     Column(
         Modifier
             .fillMaxWidth()
@@ -684,7 +754,7 @@ private fun ReplyHeader(viewModel: FeedDetailViewModel) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                if (isVoteFeed) "共 ${viewModel.replyCount} 条观点" else "共 ${viewModel.replyCount} 回复",
+                if (isVoteFeed) "共 $count 条观点" else "共 $count 回复",
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -934,9 +1004,13 @@ private fun ReplyFooter(status: FooterStatus, onRetry: () -> Unit) {
 
 /** The 80dp slot the reply list shows instead of rows while it loads, is empty or failed. */
 @Composable
-private fun ReplyStateBox(onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
+private fun ReplyStateBox(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    content: @Composable () -> Unit,
+) {
     Box(
-        Modifier
+        modifier
             .fillMaxWidth()
             .height(80.dp)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
