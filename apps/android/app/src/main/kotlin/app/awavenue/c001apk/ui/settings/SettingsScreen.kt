@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import app.awavenue.c001apk.ui.common.AppIcons
 import app.awavenue.c001apk.ui.common.ReturnTopController
 import app.awavenue.c001apk.ui.common.TopBarIconButton
 import app.awavenue.c001apk.ui.common.rememberHapticClick
@@ -31,7 +32,6 @@ import io.github.suqi8.coui.kmp.icon.dualtone.Appearance
 import io.github.suqi8.coui.kmp.icon.dualtone.BrowseList
 import io.github.suqi8.coui.kmp.icon.dualtone.Device
 import io.github.suqi8.coui.kmp.icon.dualtone.Downloads
-import io.github.suqi8.coui.kmp.icon.dualtone.FloatingWindowActive
 import io.github.suqi8.coui.kmp.icon.dualtone.FollowShield
 import io.github.suqi8.coui.kmp.icon.dualtone.InteractionSliders
 import io.github.suqi8.coui.kmp.icon.dualtone.Message
@@ -134,7 +134,7 @@ fun SettingsScreen(
                 ArrowPreference(
                     title = "底栏编辑",
                     startAction = {
-                        SettingsSemanticIcon(COUIIcons.DualTone.FloatingWindowActive, COUISemanticIconTint.Blue)
+                        SettingsSemanticIcon(AppIcons.BottomBarEdit, COUISemanticIconTint.Blue)
                     },
                     centerStartAction = true,
                     cardListPosition = CardListPosition.Middle,

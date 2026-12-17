@@ -120,6 +120,34 @@ object AppIcons {
 
     val ChevronDown: ImageVector get() = COUIIcons.Line.LineChevronDown
 
+    /** 设置页「底栏编辑」双色调图标：柔透悬浮胶囊底栏与融合球 + 实心当前项、圆点与编辑笔。 */
+    val BottomBarEdit: ImageVector by lazy {
+        val dockShell = "M6.1,13.7 H11.7 A3.5,3.5 0 0,1 15.2,17.2 V17.2 A3.5,3.5 0 0,1 11.7,20.7 " +
+            "H6.1 A3.5,3.5 0 0,1 2.6,17.2 V17.2 A3.5,3.5 0 0,1 6.1,13.7 Z " +
+            "M18.9,14.7 A2.5,2.5 0 1,0 18.9,19.7 A2.5,2.5 0 1,0 18.9,14.7 Z"
+        val dockIndicators = "M6.0,15.4 H7.8 A1.8,1.8 0 0,1 9.6,17.2 V17.2 A1.8,1.8 0 0,1 7.8,19.0 " +
+            "H6.0 A1.8,1.8 0 0,1 4.2,17.2 V17.2 A1.8,1.8 0 0,1 6.0,15.4 Z " +
+            "M12.3,15.95 A1.25,1.25 0 1,0 12.3,18.45 A1.25,1.25 0 1,0 12.3,15.95 Z " +
+            "M18.9,16.05 A1.15,1.15 0 1,0 18.9,18.35 A1.15,1.15 0 1,0 18.9,16.05 Z"
+        val pencil = "M15.1,3.2 A1.273,1.273 0 0,1 16.9,5.0 L10.9,11.0 " +
+            "L8.15,12.25 C7.65,12.47 7.63,12.45 7.85,11.95 L9.1,9.2 L15.1,3.2 Z"
+        ImageVector.Builder(
+            name = "BottomBarEdit",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).addPath(
+            pathData = addPathNodes(dockShell + " " + dockIndicators),
+            fill = SolidColor(Color.Black),
+            fillAlpha = 0.38f,
+            pathFillType = PathFillType.EvenOdd,
+        ).addPath(
+            pathData = addPathNodes(dockIndicators + " " + pencil),
+            fill = SolidColor(Color.Black),
+        ).build()
+    }
+
     /** 6-dot vertical reorder handle for draggable list rows. */
     val DragHandle: ImageVector by lazy {
         ImageVector.Builder(
