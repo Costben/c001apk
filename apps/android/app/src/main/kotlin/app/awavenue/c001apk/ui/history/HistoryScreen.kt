@@ -42,6 +42,7 @@ import app.awavenue.c001apk.network.ApiFailure
 import app.awavenue.c001apk.ui.LocalApp
 import app.awavenue.c001apk.ui.common.AppPullToRefresh
 import app.awavenue.c001apk.ui.common.NetworkImage
+import app.awavenue.c001apk.ui.common.ReturnTopController
 import app.awavenue.c001apk.ui.common.rememberSquircleShape
 import app.awavenue.c001apk.ui.common.appDialogButtonColors
 import app.awavenue.c001apk.ui.common.fromToday
@@ -64,6 +65,7 @@ import app.awavenue.c001apk.ui.common.TopBarIconButton
 import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
+import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.core.ExperimentalCOUIApi
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -85,18 +87,34 @@ import kotlinx.coroutines.launch
  * list, so a device that browsed elsewhere shows what that device recorded.
  */
 @Composable
-fun HistoryScreen(type: HistoryType) {
+fun HistoryScreen(
+    type: HistoryType,
+    outerPadding: PaddingValues = PaddingValues(0.dp),
+    contentBackdrop: LayerBackdrop? = null,
+    showBackButton: Boolean = true,
+    returnTop: ReturnTopController? = null,
+    barSlot: Int? = null,
+) {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val scrollBehavior = rememberPageScrollBehavior("history")
-    val backdrop = rememberGlassBackdrop()
+    val ownBackdrop = rememberGlassBackdrop()
+    val backdrop = contentBackdrop ?: ownBackdrop
     val appBarBounds = LocalAppBarBounds.current
     var cloud by rememberSaveable(type) { mutableStateOf(false) }
     val cloudMode = type == HistoryType.History && cloud
     val listState = rememberPageListState(if (cloudMode) "history-cloud" else "history-local")
     BindScrollToTop(listState)
+    if (returnTop != null) {
+        LaunchedEffect(listState, returnTop) {
+            returnTop.events.collect {
+                if (listState.firstVisibleItemIndex > 20) listState.scrollToItem(20)
+                listState.animateScrollToItem(0)
+            }
+        }
+    }
     var confirmClear by remember(type) { mutableStateOf(false) }
     val entries = app.history.list(type)
 
@@ -164,17 +182,23 @@ fun HistoryScreen(type: HistoryType) {
                 SmallTopAppBar(
                     title = if (cloudMode) "云端浏览历史" else type.label,
                     modifier = Modifier.onGloballyPositioned {
-                        appBarBounds.reportPage(
-                            Route.History(type),
-                            it.positionInRoot().y + it.size.height,
-                        )
+                        val bottom = it.positionInRoot().y + it.size.height
+                        if (barSlot != null) {
+                            appBarBounds.report(barSlot, bottom)
+                        } else {
+                            appBarBounds.reportPage(Route.History(type), bottom)
+                        }
                     },
                     gradientGlass = true,
                     scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        TopBarIconButton(onClick = { navigator.pop() }) {
-                            Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                    navigationIcon = if (showBackButton) {
+                        {
+                            TopBarIconButton(onClick = { navigator.pop() }) {
+                                Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                            }
                         }
+                    } else {
+                        {}
                     },
                     actions = {
                         if (type == HistoryType.History) {
@@ -213,6 +237,10 @@ fun HistoryScreen(type: HistoryType) {
             LocalBackdrop provides backdrop,
             LocalFeedListState provides listState,
         ) {
+            val bottomPadding = maxOf(
+                innerPadding.calculateBottomPadding(),
+                outerPadding.calculateBottomPadding(),
+            )
             if (cloudMode) {
                 Box(Modifier.fillMaxSize().glassSource(backdrop)) {
                     CloudHistoryList(
@@ -227,7 +255,7 @@ fun HistoryScreen(type: HistoryType) {
                             start = 10.dp,
                             top = innerPadding.calculateTopPadding() + 10.dp,
                             end = 10.dp,
-                            bottom = innerPadding.calculateBottomPadding() + 10.dp,
+                            bottom = bottomPadding + 10.dp,
                         ),
                         onRefresh = {
                             cloudRefreshing = true
@@ -246,7 +274,7 @@ fun HistoryScreen(type: HistoryType) {
                     Modifier
                         .fillMaxSize()
                         .glassSource(backdrop)
-                        .padding(top = innerPadding.calculateTopPadding(), bottom = innerPadding.calculateBottomPadding()),
+                        .padding(top = innerPadding.calculateTopPadding(), bottom = bottomPadding),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text("暂无内容", color = COUITheme.colorScheme.onSurfaceVariantSummary)
@@ -263,7 +291,7 @@ fun HistoryScreen(type: HistoryType) {
                         start = 10.dp,
                         top = innerPadding.calculateTopPadding() + 10.dp,
                         end = 10.dp,
-                        bottom = innerPadding.calculateBottomPadding() + 10.dp,
+                        bottom = bottomPadding + 10.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {

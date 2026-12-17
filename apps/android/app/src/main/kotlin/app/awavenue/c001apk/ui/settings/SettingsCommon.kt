@@ -11,16 +11,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.dp
+import app.awavenue.c001apk.ui.common.ReturnTopController
 import app.awavenue.c001apk.ui.common.TopBarIconButton
 import app.awavenue.c001apk.ui.common.glassSource
 import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
 import app.awavenue.c001apk.ui.common.rememberHapticClick
+import app.awavenue.c001apk.ui.nav.LocalAppBarBounds
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.rememberPageListState
 import app.awavenue.c001apk.ui.nav.rememberPageScrollBehavior
@@ -30,6 +35,7 @@ import io.github.suqi8.coui.kmp.basic.CardDefaults
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
+import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.COUISemanticIconTint
@@ -87,25 +93,50 @@ internal fun SettingsSemanticIcon(
 internal fun SettingsSubPage(
     title: String,
     scrollKey: String,
+    outerPadding: PaddingValues = PaddingValues(0.dp),
+    contentBackdrop: LayerBackdrop? = null,
+    showBackButton: Boolean = true,
+    returnTop: ReturnTopController? = null,
+    barSlot: Int? = null,
+    userScrollEnabled: Boolean = true,
     actions: @Composable RowScope.() -> Unit = {},
+    bottomBar: @Composable () -> Unit = {},
     content: LazyListScope.() -> Unit,
 ) {
     val navigator = LocalNavigator.current
     val scrollBehavior = rememberPageScrollBehavior(scrollKey)
-    val backdrop = rememberGlassBackdrop()
+    val ownBackdrop = rememberGlassBackdrop()
+    val backdrop = contentBackdrop ?: ownBackdrop
+    val appBarBounds = LocalAppBarBounds.current
 
     Scaffold(
         edgeToEdge = true,
+        bottomBar = {
+            CompositionLocalProvider(LocalBackdrop provides backdrop) {
+                bottomBar()
+            }
+        },
         topBar = {
             CompositionLocalProvider(LocalBackdrop provides backdrop) {
                 SmallTopAppBar(
                     title = title,
+                    modifier = if (barSlot != null) {
+                        Modifier.onGloballyPositioned {
+                            appBarBounds.report(barSlot, it.positionInRoot().y + it.size.height.toFloat())
+                        }
+                    } else {
+                        Modifier
+                    },
                     gradientGlass = true,
                     scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
-                            Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                    navigationIcon = if (showBackButton) {
+                        {
+                            TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
+                                Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                            }
                         }
+                    } else {
+                        {}
                     },
                     actions = actions,
                 )
@@ -115,6 +146,18 @@ internal fun SettingsSubPage(
         CompositionLocalProvider(LocalBackdrop provides backdrop) {
             val listState = rememberPageListState(scrollKey)
             BindScrollToTop(listState)
+            if (returnTop != null) {
+                LaunchedEffect(listState, returnTop) {
+                    returnTop.events.collect {
+                        if (listState.firstVisibleItemIndex > 20) listState.scrollToItem(20)
+                        listState.animateScrollToItem(0)
+                    }
+                }
+            }
+            val bottomPadding = maxOf(
+                innerPadding.calculateBottomPadding(),
+                outerPadding.calculateBottomPadding(),
+            )
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -122,9 +165,10 @@ internal fun SettingsSubPage(
                     .glassSource(backdrop)
                     .overScrollVertical()
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
+                userScrollEnabled = userScrollEnabled,
                 contentPadding = PaddingValues(
                     top = innerPadding.calculateTopPadding(),
-                    bottom = innerPadding.calculateBottomPadding() + 12.dp,
+                    bottom = bottomPadding + 12.dp,
                 ),
                 content = content,
             )

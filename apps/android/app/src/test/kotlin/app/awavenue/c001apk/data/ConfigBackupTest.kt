@@ -19,6 +19,15 @@ class ConfigBackupTest {
         put("darkMode", buildJsonObject { put("t", JsonPrimitive("i")); put("v", JsonPrimitive(2)) })
         put("fontScale", buildJsonObject { put("t", JsonPrimitive("f")); put("v", JsonPrimitive(1.1f)) })
         put("showEmoji", buildJsonObject { put("t", JsonPrimitive("b")); put("v", JsonPrimitive(false)) })
+        put("homeTabName", buildJsonObject { put("t", JsonPrimitive("s")); put("v", JsonPrimitive("Follow")) })
+        put(
+            "homeTabOrder",
+            buildJsonObject { put("t", JsonPrimitive("s")); put("v", JsonPrimitive("Follow,Feed,Hot,App,Topic,Product,CoolPic")) },
+        )
+        put(
+            "bottomBarItems",
+            buildJsonObject { put("t", JsonPrimitive("s")); put("v", JsonPrimitive("Home,Notifications,Mine")) },
+        )
         // Sensitive keys intentionally injected to verify Preferences strips them.
         put("szlmId", buildJsonObject { put("t", JsonPrimitive("s")); put("v", JsonPrimitive("secret-szlm")) })
         put("xAppDevice", buildJsonObject { put("t", JsonPrimitive("s")); put("v", JsonPrimitive("secret-device")) })
@@ -79,7 +88,10 @@ class ConfigBackupTest {
 
         val preview = ConfigBackupCodec.decodeAndValidate(raw, BackupKind.Preferences)
         assertEquals(BackupKind.Preferences, preview.kind)
-        assertEquals(3, preview.settingsCount)
+        assertEquals(6, preview.settingsCount)
+        assertTrue(preview.snapshot.settingsEntries.containsKey("homeTabName"))
+        assertTrue(preview.snapshot.settingsEntries.containsKey("homeTabOrder"))
+        assertTrue(preview.snapshot.settingsEntries.containsKey("bottomBarItems"))
         assertEquals(0, preview.accountCount)
         assertNull(preview.activeAccountName)
         assertEquals(listOf("10001", "10002"), preview.snapshot.blockedUsers)

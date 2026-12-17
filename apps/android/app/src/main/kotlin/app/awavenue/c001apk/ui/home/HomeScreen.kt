@@ -61,9 +61,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.awavenue.c001apk.data.CoolapkRepository
+import app.awavenue.c001apk.data.resolveStartupHomeTabIndex
 import app.awavenue.c001apk.model.Entity
 import app.awavenue.c001apk.ui.LocalApp
 import app.awavenue.c001apk.ui.app.AppListPage
+import app.awavenue.c001apk.ui.follow.HomeFollowPage
 import app.awavenue.c001apk.ui.common.BindTopRowScrollReset
 import app.awavenue.c001apk.ui.common.NetworkImage
 import app.awavenue.c001apk.ui.common.NotificationBell
@@ -101,8 +103,9 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** The home tabs in the order the Flutter client lays them out; 关注 has its own main tab. */
+/** The home tabs; 关注 is also available on its own bottom bar tab. */
 enum class HomeTab(val label: String) {
+    Follow("关注"),
     App("应用"),
     Feed("动态"),
     Hot("热门"),
@@ -112,7 +115,7 @@ enum class HomeTab(val label: String) {
     ;
 
     /**
-     * The tabs whose body is a plain feed. 话题 and 数码 own their own layout and 应用 its own page, so
+     * The tabs whose body is a plain feed. 关注, 应用, 话题 and 数码 own their own layout, so
      * they have no loader here.
      */
     fun loader(repository: CoolapkRepository): PageLoader? = when (this) {
@@ -125,7 +128,7 @@ enum class HomeTab(val label: String) {
             repository.dataList("/page?url=V11_FIND_COOLPIC", "酷图", page, first, last)
         }
 
-        App, Topic, Product -> null
+        Follow, App, Topic, Product -> null
     }
 }
 
@@ -191,8 +194,8 @@ fun HomeScreen(
     val app = LocalApp.current
     val settings = app.settings
     val navigator = LocalNavigator.current
-    // Hiding every tab would leave the pager with no page, so an empty set falls back to all.
-    val tabs = HomeTab.entries.filterNot { it.name in settings.hiddenHomeTabs }.ifEmpty { HomeTab.entries }
+    // Visible tabs in user-configured order; falls back to all ordered tabs if all hidden.
+    val tabs = settings.orderedHomeTabs()
     // Flipping a 首页内容 switch redraws the stream at once: the fetched page keeps its cards, only
     // the draw filter changes, so turning one back on needs no refresh. Only 动态 has these headers.
     val homeHeaderFilter: (Entity) -> Boolean = remember(
@@ -269,20 +272,35 @@ fun HomeScreen(
     // [verticalDragWins]. The pager is switched off for the rest of such a gesture.
     var pagerScrollEnabled by remember { mutableStateOf(true) }
 
-    // The pager belongs to MainScreen and keeps the full tab count, so a hidden selection or a page
-    // past the visible end must be pulled back before its settled page is written back.
-    LaunchedEffect(tabs) {
-        val target = tabs.indexOfFirst { it.name == settings.homeTab }.takeIf { it >= 0 } ?: 0
-        if (pagerState.currentPage != target) pagerState.scrollToPage(target)
+    // Keep track of the currently viewed tab so reordering keeps the reader on the same tab
+    // instead of overwriting settings.homeTab (which now stores the chosen startup home tab).
+    var activeTab by remember { mutableStateOf(tabs.getOrNull(pagerState.currentPage)) }
+    var pendingJumpToHomeTab by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pagerState, tabs) {
         snapshotFlow { pagerState.settledPage }.collect { page ->
             val tab = tabs.getOrNull(page)
             // A page the filtered list no longer has: bounce back to the last visible tab.
             if (tab == null) {
                 pagerState.scrollToPage(tabs.lastIndex)
             } else {
-                settings.updateHomeTab(tab.name)
+                activeTab = tab
             }
         }
+    }
+
+    LaunchedEffect(tabs, settings.homeTab) {
+        val target = if (pendingJumpToHomeTab) {
+            pendingJumpToHomeTab = false
+            resolveStartupHomeTabIndex(tabs, settings.homeTab)
+        } else {
+            activeTab?.let { cur -> tabs.indexOf(cur).takeIf { it >= 0 } }
+                ?: resolveStartupHomeTabIndex(tabs, settings.homeTab)
+        }
+        if (pagerState.currentPage != target) {
+            pagerState.scrollToPage(target)
+        }
+        activeTab = tabs.getOrNull(target)
     }
 
     val ownBackdrop = rememberGlassBackdrop()
@@ -576,6 +594,7 @@ fun HomeScreen(
                     .verticalDragWins { vertical -> pagerScrollEnabled = !vertical },
                 userScrollEnabled = pagerScrollEnabled,
                 beyondViewportPageCount = 1,
+                key = { page -> tabs.getOrNull(page)?.name ?: "tail-$page" },
             ) { page ->
                 // MainScreen's pager keeps the full tab count; pages past the filtered end show the
                 // last visible tab until the settle effect bounces them back.
@@ -583,6 +602,11 @@ fun HomeScreen(
                 val returnTopHere = returnTop.takeIf { page == pagerState.currentPage }
                 ScrollToTopPage(active = page == pagerState.settledPage) {
                     when (tab) {
+                        HomeTab.Follow -> HomeFollowPage(
+                            returnTop = returnTopHere,
+                            scrollBehavior = scrollBehavior,
+                            contentPadding = pageContentPadding,
+                        )
                         HomeTab.App -> AppListPage(
                             returnTop = returnTopHere,
                             contentPadding = pageContentPadding,
@@ -635,9 +659,14 @@ fun HomeScreen(
 
     if (showTabEditor) {
         HomeTabEditorDialog(
+            order = settings.homeTabOrder,
             hidden = settings.hiddenHomeTabs,
-            onConfirm = {
-                settings.updateHiddenHomeTabs(it)
+            defaultHomeTab = settings.homeTab,
+            onConfirm = { newOrder, newHidden, newDefault ->
+                if (newDefault != settings.homeTab) pendingJumpToHomeTab = true
+                settings.updateHomeTabOrder(newOrder)
+                settings.updateHiddenHomeTabs(newHidden)
+                settings.updateHomeTab(newDefault)
                 showTabEditor = false
             },
             onDismiss = { showTabEditor = false },

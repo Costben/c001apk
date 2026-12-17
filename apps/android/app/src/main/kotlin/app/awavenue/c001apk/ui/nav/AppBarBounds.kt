@@ -67,7 +67,7 @@ private const val ReturnLiftTtlMillis = 1500L
  * once the return begins.
  */
 class AppBarBounds {
-    private val heights = FloatArray(3)
+    private val heights = HashMap<Int, Float>()
 
     /** Index of the tab whose bar is on screen; set by the main screen. */
     var currentTab: Int = 0
@@ -137,7 +137,7 @@ class AppBarBounds {
 
     /** Called by the tab at [slot] whenever its bar is measured. Zero means "nothing reported". */
     fun report(slot: Int, bottom: Float) {
-        if (slot in heights.indices) heights[slot] = bottom
+        heights[slot] = bottom
     }
 
     /** Called by a page with its own bar, e.g. the history or topic list. */
@@ -146,7 +146,7 @@ class AppBarBounds {
     }
 
     val bottom: Float
-        get() = heights.getOrElse(currentTab) { 0f }
+        get() = heights[currentTab] ?: 0f
 
     /** The bar's bottom edge for [route], in the route host's coordinates; zero when unknown. */
     fun bottomFor(route: Route): Float =

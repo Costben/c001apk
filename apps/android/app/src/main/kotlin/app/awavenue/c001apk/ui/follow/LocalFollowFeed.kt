@@ -81,14 +81,20 @@ private class LocalFollowLoader(private val uids: () -> List<String>, private va
 private class LocalFollowLoaderHolder(val loader: LocalFollowLoader) : ViewModel()
 
 @Composable
-fun LocalFollowFeed(returnTop: ReturnTopController, scrollBehavior: ScrollBehavior, contentPadding: PaddingValues) {
+fun LocalFollowFeed(
+    returnTop: ReturnTopController?,
+    scrollBehavior: ScrollBehavior,
+    contentPadding: PaddingValues,
+    viewModelKeyPrefix: String = "local-follow",
+    header: (@Composable () -> Unit)? = null,
+) {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val label = localFollowLabel()
     val users = app.localFollow.users
 
-    val holder = viewModel(key = "local-follow-loader") {
+    val holder = viewModel(key = "$viewModelKeyPrefix-loader") {
         LocalFollowLoaderHolder(
             LocalFollowLoader(
                 uids = { app.localFollow.users.map { it.uid }.filterNot(app.blacklist::isUserBlocked) },
@@ -96,7 +102,7 @@ fun LocalFollowFeed(returnTop: ReturnTopController, scrollBehavior: ScrollBehavi
             ),
         )
     }
-    val viewModel = viewModel(key = "local-follow") { FeedListViewModel(holder.loader, app::contentGate) }
+    val viewModel = viewModel(key = viewModelKeyPrefix) { FeedListViewModel(holder.loader, app::contentGate) }
     val listState = rememberLazyListState()
     BindScrollToTop(listState)
 
@@ -120,14 +126,16 @@ fun LocalFollowFeed(returnTop: ReturnTopController, scrollBehavior: ScrollBehavi
             layout.totalItemsCount > 0 && last >= layout.totalItemsCount - 4
         }.distinctUntilChanged().filter { it }.collect { viewModel.loadMore() }
     }
-    LaunchedEffect(listState, returnTop) {
-        returnTop.events.collect {
-            scrollBehavior.state.contentOffset = 0f
-            coroutineScope {
-                launch {
-                    animate(scrollBehavior.state.heightOffset, 0f) { value, _ -> scrollBehavior.state.heightOffset = value }
+    if (returnTop != null) {
+        LaunchedEffect(listState, returnTop) {
+            returnTop.events.collect {
+                scrollBehavior.state.contentOffset = 0f
+                coroutineScope {
+                    launch {
+                        animate(scrollBehavior.state.heightOffset, 0f) { value, _ -> scrollBehavior.state.heightOffset = value }
+                    }
+                    listState.animateScrollToItem(0)
                 }
-                listState.animateScrollToItem(0)
             }
         }
     }
@@ -147,6 +155,11 @@ fun LocalFollowFeed(returnTop: ReturnTopController, scrollBehavior: ScrollBehavi
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (header != null) {
+                item(key = "follow-selection-header", contentType = "follow-selection-header") {
+                    header()
+                }
+            }
             item(contentType = "header") {
                 Card(Modifier.padding(horizontal = 12.dp).padding(top = 6.dp)) {
                     BasicComponent(

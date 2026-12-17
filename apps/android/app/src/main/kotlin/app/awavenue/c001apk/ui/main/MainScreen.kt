@@ -11,7 +11,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,7 +45,6 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -60,33 +60,49 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import app.awavenue.c001apk.data.HistoryType
+import app.awavenue.c001apk.data.resolveStartupHomeTabIndex
 import app.awavenue.c001apk.ui.LocalApp
 import app.awavenue.c001apk.ui.app.AppFilterBall
 import app.awavenue.c001apk.ui.app.AppFilterSearchPanel
 import app.awavenue.c001apk.ui.app.AppFilterState
+import app.awavenue.c001apk.ui.app.AppUpdateScreen
+import app.awavenue.c001apk.ui.app.DownloadManagerScreen
 import app.awavenue.c001apk.ui.app.InstalledAppUpdateState
 import app.awavenue.c001apk.ui.app.LocalAppFilter
-import app.awavenue.c001apk.ui.common.AppIcons
 import app.awavenue.c001apk.ui.common.ReturnTopController
+import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
+import app.awavenue.c001apk.ui.common.rememberHapticClick
 import app.awavenue.c001apk.ui.feed.reply.ReplyComposerSheet
 import app.awavenue.c001apk.ui.feed.reply.ReplyTarget
-import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
+import app.awavenue.c001apk.ui.drafts.DraftsScreen
+import app.awavenue.c001apk.ui.ffflist.FFFListScreen
 import app.awavenue.c001apk.ui.home.HomeScreen
 import app.awavenue.c001apk.ui.home.HomeTab
+import app.awavenue.c001apk.ui.history.HistoryScreen
 import app.awavenue.c001apk.ui.follow.FollowScreen
 import app.awavenue.c001apk.ui.message.MessageScreen
+import app.awavenue.c001apk.ui.nav.FFFListType
 import app.awavenue.c001apk.ui.nav.LocalAppBarBounds
 import app.awavenue.c001apk.ui.nav.LocalMainPager
 import app.awavenue.c001apk.ui.nav.LocalNavigator
+import app.awavenue.c001apk.ui.nav.NotificationType
 import app.awavenue.c001apk.ui.nav.Route
+import app.awavenue.c001apk.ui.notification.NotificationScreen
 import app.awavenue.c001apk.ui.settings.AutomaticUpdateCheck
+import app.awavenue.c001apk.ui.settings.SettingsScreen
 import app.awavenue.c001apk.ui.theme.rememberChromeDensity
 import io.github.suqi8.coui.kmp.basic.BottomFloatingAccessoryNavigationBar
 import io.github.suqi8.coui.kmp.basic.BottomFloatingNavigationBarDefaults
 import io.github.suqi8.coui.kmp.basic.BottomFloatingNavigationBarItem
+import io.github.suqi8.coui.kmp.basic.BottomFloatingRedDot
+import io.github.suqi8.coui.kmp.basic.DropdownImpl
+import io.github.suqi8.coui.kmp.basic.DropdownItem
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.InfiniteProgressIndicator
+import io.github.suqi8.coui.kmp.basic.ListPopupColumn
 import io.github.suqi8.coui.kmp.basic.LocalPlatformBottomBarMaterialEnabled
+import io.github.suqi8.coui.kmp.basic.PopupPositionProvider
 import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.basic.ScrollToTopBlocker
 import io.github.suqi8.coui.kmp.basic.ScrollToTopPage
@@ -94,7 +110,10 @@ import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Add
+import io.github.suqi8.coui.kmp.icon.extended.Edit
+import io.github.suqi8.coui.kmp.icon.extended.More
 import io.github.suqi8.coui.kmp.icon.extended.Update
+import io.github.suqi8.coui.kmp.overlay.OverlayListPopup
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
@@ -110,18 +129,16 @@ private const val AccessoryShrinkMillis = 90
 private const val AccessoryGrowMillis = 170
 private const val AccessoryFadeMillis = 70
 
+/** What the trailing melt ball displays at the current page state. */
+private sealed interface EndAccessoryMode {
+    data object Compose : EndAccessoryMode
+    data object Update : EndAccessoryMode
+    data class Single(val entry: BottomBarEntry) : EndAccessoryMode
+    data object More : EndAccessoryMode
+}
+
 /** How long the floating bar takes to leave the window under an open search page. */
 private const val SearchBarSlideMillis = 180
-
-private enum class MainTab(
-    val label: String,
-    val icon: ImageVector,
-    val selectedIcon: ImageVector,
-) {
-    Home("主页", AppIcons.HomeOutlined, AppIcons.HomeFilled),
-    Follow("关注", AppIcons.FollowOutlined, AppIcons.FollowFilled),
-    Mine("我的", AppIcons.PersonOutlined, AppIcons.PersonFilled),
-}
 
 /**
  * The main screen. Switching account rebuilds it from scratch, the way the Flutter client unmounts
@@ -133,8 +150,8 @@ fun MainScreen(coveredByOverlay: Boolean = false) {
     val navigator = LocalNavigator.current
     val session = LocalApp.current.session
     var shown by remember { mutableIntStateOf(session.generation) }
-    // The bottom tab outlives a switch, so adding an account from 我的 comes back to 我的.
-    var tab by rememberSaveable { mutableIntStateOf(MainTab.Home.ordinal) }
+    // The bottom tab outlives a switch, so adding an account from 我的 / 设置 comes back to it.
+    var activeEntryName by rememberSaveable { mutableStateOf(BottomBarEntry.Home.name) }
     if (shown != session.generation) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { InfiniteProgressIndicator() }
         LaunchedEffect(session.generation) {
@@ -156,8 +173,8 @@ fun MainScreen(coveredByOverlay: Boolean = false) {
         DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
         CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
             MainContent(
-                initialTab = tab,
-                onTabChange = { tab = it },
+                initialEntryName = activeEntryName,
+                onEntryChange = { activeEntryName = it },
                 coveredByOverlay = coveredByOverlay,
             )
         }
@@ -166,13 +183,30 @@ fun MainScreen(coveredByOverlay: Boolean = false) {
 
 @Composable
 private fun MainContent(
-    initialTab: Int,
-    onTabChange: (Int) -> Unit,
+    initialEntryName: String,
+    onEntryChange: (String) -> Unit,
     coveredByOverlay: Boolean,
 ) {
+    val app = LocalApp.current
+    val context = LocalContext.current
+    val session = app.session
+    val settings = app.settings
+    val bottomEntries = settings.resolvedBottomBarEntries()
+    val homeIndex = bottomEntries.indexOf(BottomBarEntry.Home).coerceAtLeast(0)
+    var currentEntryName by remember { mutableStateOf(initialEntryName) }
     // A pager without swipe keeps every tab composed, so lists hold their position and data.
-    val pagerState = rememberPagerState(initialPage = initialTab) { MainTab.entries.size }
-    LaunchedEffect(pagerState.currentPage) { onTabChange(pagerState.currentPage) }
+    val pagerState = rememberPagerState(
+        initialPage = bottomEntries.indexOfFirst { it.name == initialEntryName }
+            .takeIf { it >= 0 } ?: homeIndex,
+    ) { bottomEntries.size }
+    LaunchedEffect(pagerState, bottomEntries) {
+        snapshotFlow { pagerState.currentPage }.collect { page ->
+            bottomEntries.getOrNull(page)?.name?.let { name ->
+                currentEntryName = name
+                onEntryChange(name)
+            }
+        }
+    }
     // The bar height changes as the home row collapses; the current tab's is the one a return uses.
     val appBarBounds = LocalAppBarBounds.current
     LaunchedEffect(pagerState.currentPage) { appBarBounds.currentTab = pagerState.currentPage }
@@ -196,8 +230,7 @@ private fun MainContent(
         }
     }
     val backdrop = rememberGlassBackdrop()
-    val returnTop = remember { ReturnTopController() }
-    val followReturnTop = remember { ReturnTopController() }
+    val returnTops = remember { BottomBarEntry.entries.associateWith { ReturnTopController() } }
     // A search runs over the whole page, the floating bar included: the panel reaches the bottom
     // edge, so the bar drops out of the window instead of floating above the results. Each page
     // reports its own search, since every tab stays composed.
@@ -207,11 +240,18 @@ private fun MainContent(
     val appFilter = remember { AppFilterState() }
     val searchOpen = homeSearchOpen || followSearchOpen || appFilter.searchOpen
     var barHeightPx by remember { mutableIntStateOf(0) }
-    val onHome = pagerState.currentPage == MainTab.Home.ordinal
-    val app = LocalApp.current
-    val context = LocalContext.current
-    val session = app.session
-    val settings = app.settings
+    val activeEntry = bottomEntries.getOrNull(pagerState.currentPage) ?: BottomBarEntry.Home
+    val onHome = activeEntry == BottomBarEntry.Home
+
+    // Keep the currently visible entry after reordering, or fall back to Home if removed.
+    LaunchedEffect(bottomEntries) {
+        if (BottomBarEntry.Follow !in bottomEntries) followSearchOpen = false
+        val target = bottomEntries.indexOfFirst { it.name == currentEntryName }
+            .takeIf { it >= 0 } ?: homeIndex
+        if (pagerState.currentPage != target) {
+            pagerState.scrollToPage(target)
+        }
+    }
 
     // The bell badge keeps itself current: a periodic read while signed in, plus one whenever a
     // page stacked over the main screen closes (that is when a notification list was just read).
@@ -231,10 +271,9 @@ private fun MainContent(
     val homeTab = settings.homeTab
     // The same visible-tab list HomeScreen builds: the pager, the ball checks and the tab bodies
     // must agree on what page N means.
-    val homeTabs = HomeTab.entries.filterNot { it.name in settings.hiddenHomeTabs }.ifEmpty { HomeTab.entries }
+    val homeTabs = settings.orderedHomeTabs()
     val homePagerState = rememberPagerState(
-        initialPage = homeTabs.indexOfFirst { it.name == homeTab }
-            .takeIf { it >= 0 } ?: homeTabs.indexOf(HomeTab.Feed).coerceAtLeast(0),
+        initialPage = resolveStartupHomeTabIndex(homeTabs, homeTab),
     ) { homeTabs.size }
     // Hiding tabs can leave the current page past the new end; pageCount follows the state, but the
     // position still has to be pulled back into range.
@@ -261,15 +300,15 @@ private fun MainContent(
         }
     }
 
-    // Back returns to the first tab. On it there is nothing left for the main screen to do, so the
+    // Back returns to Home. On it there is nothing left for the main screen to do, so the
     // host lets the system take the gesture and the window animates out to the launcher.
     SideEffect { navigator.mainBackAvailable = !onHome }
-    DisposableEffect(navigator, onHome, pagerState) {
+    DisposableEffect(navigator, onHome, homeIndex, pagerState) {
         navigator.onMainBack = {
             if (onHome) {
                 false
             } else {
-                switchTo(MainTab.Home.ordinal)
+                switchTo(homeIndex)
                 true
             }
         }
@@ -321,69 +360,217 @@ private fun MainContent(
                     // the middle whether a ball is out or not; a ball only melts out of the capsule
                     // into its slot, the way 相册's five-slot bar behaves. 筛选 takes the slot before
                     // the capsule on 应用, 发布动态 / 更新 the one after it.
+                    val slots = remember(bottomEntries) { splitBottomBarSlots(bottomEntries) }
+                    val middleEntries = slots.middle
+                    val leftBallEntry = slots.leftBall
+                    val overflowEntries = slots.overflow
+                    val singleOverflow = overflowEntries.singleOrNull()
+                    val hasOverflowEnd = overflowEntries.isNotEmpty()
+                    var leftCoveredMenuOpen by remember { mutableStateOf(false) }
+                    var overflowMenuOpen by remember { mutableStateOf(false) }
+
                     val onFeed = onHome && currentHomeTab == HomeTab.Feed
                     val onApp = onAppTab
                     val composeBall = onFeed && session.isLogin
                     val updateBall = onApp && settings.checkUpdate
+                    val hasContextualEnd = composeBall || updateBall
                     val hasAppUpdates = updateBall && InstalledAppUpdateState.availableCount > 0
                     val showUpdateBadge = hasAppUpdates && settings.appUpdateBadge
                     val showCountBadge = showUpdateBadge && settings.appUpdateBadgeCount
+                    val endMode: EndAccessoryMode = when {
+                        updateBall -> EndAccessoryMode.Update
+                        composeBall -> EndAccessoryMode.Compose
+                        singleOverflow != null -> EndAccessoryMode.Single(singleOverflow)
+                        else -> EndAccessoryMode.More
+                    }
+                    val accessoryTransitionSpec = remember {
+                        {
+                            (
+                                scaleIn(
+                                    tween(
+                                        AccessoryGrowMillis,
+                                        delayMillis = AccessoryShrinkMillis,
+                                    ),
+                                ) + fadeIn(
+                                    tween(
+                                        AccessoryFadeMillis,
+                                        delayMillis = AccessoryShrinkMillis,
+                                    ),
+                                )
+                                ).togetherWith(
+                                scaleOut(tween(AccessoryShrinkMillis)) +
+                                    fadeOut(tween(AccessoryFadeMillis)),
+                            )
+                        }
+                    }
+
+                    val triggerEntry: (BottomBarEntry) -> Unit = { entry ->
+                        val targetIndex = bottomEntries.indexOf(entry)
+                        if (activeEntry == entry) {
+                            returnTops[entry]?.requestReturn()
+                        } else if (targetIndex >= 0) {
+                            switchTo(targetIndex)
+                        }
+                    }
+
                     BottomFloatingAccessoryNavigationBar(
-                        startAccessoryVisible = onApp,
-                        startAccessory = { AppFilterBall(filter = appFilter) },
-                        endAccessoryVisible = composeBall || updateBall,
-                        endAccessory = {
-                            // The bar already gives the ball its round press feedback; a ripple here
-                            // would paint a square over it.
-                            val action: () -> Unit = if (updateBall) {
-                                { navigator.push(Route.AppUpdate) }
+                        startAccessoryVisible = onApp || leftBallEntry != null,
+                        startAccessory = {
+                            val leftLongClick = if (leftBallEntry != null) {
+                                rememberHapticClick { leftCoveredMenuOpen = true }
                             } else {
-                                { compose = true }
+                                null
+                            }
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                AnimatedContent(
+                                    targetState = onApp,
+                                    transitionSpec = { accessoryTransitionSpec() },
+                                    label = "start-accessory-mark",
+                                ) { showingFilter ->
+                                    if (showingFilter) {
+                                        AppFilterBall(
+                                            filter = appFilter,
+                                            onLongClick = leftLongClick,
+                                        )
+                                    } else if (leftBallEntry != null) {
+                                        val leftSelected = activeEntry == leftBallEntry
+                                        val leftUnread = leftBallEntry == BottomBarEntry.Notifications && app.unread.total > 0
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .combinedClickable(
+                                                    interactionSource = null,
+                                                    indication = null,
+                                                    role = Role.Button,
+                                                    onClick = rememberHapticClick { triggerEntry(leftBallEntry) },
+                                                ),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = if (leftSelected) leftBallEntry.selectedIcon else leftBallEntry.icon,
+                                                    contentDescription = leftBallEntry.label,
+                                                    tint = if (leftSelected) {
+                                                        COUITheme.colorScheme.primary
+                                                    } else {
+                                                        COUITheme.colorScheme.onSurface
+                                                    },
+                                                )
+                                                if (leftUnread) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .size(7.dp)
+                                                            .background(COUITheme.colorScheme.primary, CircleShape),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (leftBallEntry != null) {
+                                    BottomBarEntriesMenu(
+                                        show = leftCoveredMenuOpen,
+                                        alignment = PopupPositionProvider.Align.BottomStart,
+                                        entries = listOf(leftBallEntry),
+                                        activeEntry = activeEntry,
+                                        unreadTotal = app.unread.total,
+                                        onSelectEntry = {
+                                            leftCoveredMenuOpen = false
+                                            triggerEntry(it)
+                                        },
+                                        onEditBottomBar = {
+                                            leftCoveredMenuOpen = false
+                                            if (wide && navigator.hasOverlay) navigator.popToMain()
+                                            navigator.push(Route.SettingsBottomBar)
+                                        },
+                                        onDismiss = { leftCoveredMenuOpen = false },
+                                    )
+                                }
+                            }
+                        },
+                        endAccessoryVisible = hasContextualEnd || hasOverflowEnd,
+                        endAccessory = {
+                            val onEndClick = rememberHapticClick {
+                                when (val mode = endMode) {
+                                    EndAccessoryMode.Update -> navigator.push(Route.AppUpdate)
+                                    EndAccessoryMode.Compose -> compose = true
+                                    is EndAccessoryMode.Single -> triggerEntry(mode.entry)
+                                    EndAccessoryMode.More -> if (hasOverflowEnd) overflowMenuOpen = true
+                                }
+                            }
+                            val onEndLongClick = if (hasOverflowEnd) {
+                                rememberHapticClick { overflowMenuOpen = true }
+                            } else {
+                                null
                             }
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .onGloballyPositioned { updateBallPos = it.positionInRoot() to it.size }
-                                    .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = action),
+                                    .combinedClickable(
+                                        interactionSource = null,
+                                        indication = null,
+                                        role = Role.Button,
+                                        onClick = onEndClick,
+                                        onLongClick = onEndLongClick,
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                // The ball keeps its place between pages, so ColorOS swaps the mark
-                                // inside it: the old one shrinks to nothing, then the new one grows
-                                // out of the same spot instead of cutting over.
                                 AnimatedContent(
-                                    targetState = updateBall,
-                                    transitionSpec = {
-                                        (
-                                            scaleIn(
-                                                tween(
-                                                    AccessoryGrowMillis,
-                                                    delayMillis = AccessoryShrinkMillis,
-                                                ),
-                                            ) + fadeIn(
-                                                tween(
-                                                    AccessoryFadeMillis,
-                                                    delayMillis = AccessoryShrinkMillis,
-                                                ),
-                                            )
-                                            ).togetherWith(
-                                            scaleOut(tween(AccessoryShrinkMillis)) +
-                                                fadeOut(tween(AccessoryFadeMillis)),
-                                        )
-                                    },
-                                    label = "accessory-mark",
-                                ) { update ->
-                                    val iconTint = if (update && hasAppUpdates) {
-                                        COUITheme.colorScheme.primary
-                                    } else {
-                                        COUITheme.colorScheme.onSurface
+                                    targetState = endMode,
+                                    transitionSpec = { accessoryTransitionSpec() },
+                                    label = "end-accessory-mark",
+                                ) { mode ->
+                                    val overflowActive = activeEntry in overflowEntries
+                                    val overflowUnread = BottomBarEntry.Notifications in overflowEntries && app.unread.total > 0
+                                    val iconVector = when (mode) {
+                                        EndAccessoryMode.Update -> COUIIcons.Update
+                                        EndAccessoryMode.Compose -> COUIIcons.Add
+                                        is EndAccessoryMode.Single -> if (activeEntry == mode.entry) {
+                                            mode.entry.selectedIcon
+                                        } else {
+                                            mode.entry.icon
+                                        }
+                                        EndAccessoryMode.More -> COUIIcons.More
+                                    }
+                                    val contentDesc = when (mode) {
+                                        EndAccessoryMode.Update -> "更新"
+                                        EndAccessoryMode.Compose -> "发布动态"
+                                        is EndAccessoryMode.Single -> mode.entry.label
+                                        EndAccessoryMode.More -> "更多功能"
+                                    }
+                                    val iconTint = when (mode) {
+                                        EndAccessoryMode.Update -> if (hasAppUpdates) {
+                                            COUITheme.colorScheme.primary
+                                        } else {
+                                            COUITheme.colorScheme.onSurface
+                                        }
+                                        EndAccessoryMode.Compose -> COUITheme.colorScheme.onSurface
+                                        is EndAccessoryMode.Single -> if (activeEntry == mode.entry) {
+                                            COUITheme.colorScheme.primary
+                                        } else {
+                                            COUITheme.colorScheme.onSurface
+                                        }
+                                        EndAccessoryMode.More -> if (overflowActive) {
+                                            COUITheme.colorScheme.primary
+                                        } else {
+                                            COUITheme.colorScheme.onSurface
+                                        }
+                                    }
+                                    val showEndDot = when (mode) {
+                                        EndAccessoryMode.Update -> showUpdateBadge && !settings.appUpdateBadgeCount
+                                        EndAccessoryMode.Compose -> false
+                                        is EndAccessoryMode.Single -> mode.entry == BottomBarEntry.Notifications && app.unread.total > 0
+                                        EndAccessoryMode.More -> overflowUnread
                                     }
                                     Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = if (update) COUIIcons.Update else COUIIcons.Add,
-                                            contentDescription = if (update) "更新" else "发布动态",
+                                            imageVector = iconVector,
+                                            contentDescription = contentDesc,
                                             tint = iconTint,
                                         )
-                                        if (update && showUpdateBadge && !settings.appUpdateBadgeCount) {
+                                        if (showEndDot) {
                                             Box(
                                                 modifier = Modifier
                                                     .align(Alignment.TopEnd)
@@ -393,28 +580,46 @@ private fun MainContent(
                                         }
                                     }
                                 }
+                                if (hasOverflowEnd) {
+                                    BottomBarEntriesMenu(
+                                        show = overflowMenuOpen,
+                                        alignment = PopupPositionProvider.Align.BottomEnd,
+                                        entries = overflowEntries,
+                                        activeEntry = activeEntry,
+                                        unreadTotal = app.unread.total,
+                                        onSelectEntry = {
+                                            overflowMenuOpen = false
+                                            triggerEntry(it)
+                                        },
+                                        onEditBottomBar = {
+                                            overflowMenuOpen = false
+                                            if (wide && navigator.hasOverlay) navigator.popToMain()
+                                            navigator.push(Route.SettingsBottomBar)
+                                        },
+                                        onDismiss = { overflowMenuOpen = false },
+                                    )
+                                }
                             }
                         },
                     ) {
-                        MainTab.entries.forEachIndexed { index, tab ->
-                            BottomFloatingNavigationBarItem(
-                                selected = pagerState.currentPage == index,
-                                onClick = {
-                                    // Tapping the tab already shown scrolls its list to the top.
-                                    if (pagerState.currentPage == index) {
-                                        when (tab) {
-                                            MainTab.Home -> returnTop.requestReturn()
-                                            MainTab.Follow -> followReturnTop.requestReturn()
-                                            MainTab.Mine -> Unit
-                                        }
-                                    } else {
-                                        switchTo(index)
-                                    }
-                                },
-                                icon = tab.icon,
-                                selectedIcon = tab.selectedIcon,
-                                label = tab.label,
-                            )
+                        middleEntries.forEach { entry ->
+                            key(entry.name) {
+                                val targetIndex = bottomEntries.indexOf(entry)
+                                val selected = pagerState.currentPage == targetIndex
+                                val redDot = if (entry == BottomBarEntry.Notifications && app.unread.total > 0) {
+                                    BottomFloatingRedDot.Count(app.unread.total)
+                                } else {
+                                    null
+                                }
+                                BottomFloatingNavigationBarItem(
+                                    selected = selected,
+                                    onClick = { triggerEntry(entry) },
+                                    icon = entry.icon,
+                                    selectedIcon = entry.selectedIcon,
+                                    label = entry.label,
+                                    redDot = redDot,
+                                )
+                            }
                         }
                     }
 
@@ -453,30 +658,98 @@ private fun MainContent(
                     // and nested backdrop a second time on every frame.
                     .graphicsLayer { alpha = fade.value },
                 userScrollEnabled = false,
-                beyondViewportPageCount = MainTab.entries.size,
+                beyondViewportPageCount = bottomEntries.size.coerceAtMost(4),
+                key = { page -> bottomEntries.getOrNull(page)?.name ?: "tail-$page" },
             ) { page ->
+                val entry = bottomEntries.getOrNull(page) ?: BottomBarEntry.Home
                 val tabBackdrop = if (page == pagerState.currentPage) backdrop else null
+                val entryReturnTop = returnTops.getValue(entry)
                 ScrollToTopPage(active = page == pagerState.settledPage) {
-                    when (MainTab.entries[page]) {
-                        MainTab.Home -> HomeScreen(
+                    when (entry) {
+                        BottomBarEntry.Home -> HomeScreen(
                             outerPadding = padding,
                             pagerState = homePagerState,
-                            returnTop = returnTop,
+                            returnTop = entryReturnTop,
                             barSlot = page,
                             onSearchExpandedChange = { homeSearchOpen = it },
                             contentBackdrop = tabBackdrop,
                         )
-                        MainTab.Follow -> FollowScreen(
+                        BottomBarEntry.Follow -> FollowScreen(
                             outerPadding = padding,
-                            returnTop = followReturnTop,
+                            returnTop = entryReturnTop,
                             barSlot = page,
                             onSearchExpandedChange = { followSearchOpen = it },
                             contentBackdrop = tabBackdrop,
                         )
-                        MainTab.Mine -> MessageScreen(
+                        BottomBarEntry.Mine -> MessageScreen(
                             outerPadding = padding,
                             barSlot = page,
                             contentBackdrop = tabBackdrop,
+                        )
+                        BottomBarEntry.Notifications -> NotificationScreen(
+                            type = NotificationType.System,
+                            title = "通知",
+                            showShortcuts = true,
+                            outerPadding = padding,
+                            contentBackdrop = tabBackdrop,
+                            showBackButton = false,
+                            returnTop = entryReturnTop,
+                            barSlot = page,
+                        )
+                        BottomBarEntry.LocalFav -> HistoryScreen(
+                            type = HistoryType.Fav,
+                            outerPadding = padding,
+                            contentBackdrop = tabBackdrop,
+                            showBackButton = false,
+                            returnTop = entryReturnTop,
+                            barSlot = page,
+                        )
+                        BottomBarEntry.CloudFav -> FFFListScreen(
+                            type = FFFListType.Collection,
+                            uid = null,
+                            id = null,
+                            title = null,
+                            outerPadding = padding,
+                            contentBackdrop = tabBackdrop,
+                            showBackButton = false,
+                            returnTop = entryReturnTop,
+                            barSlot = page,
+                        )
+                        BottomBarEntry.History -> HistoryScreen(
+                            type = HistoryType.History,
+                            outerPadding = padding,
+                            contentBackdrop = tabBackdrop,
+                            showBackButton = false,
+                            returnTop = entryReturnTop,
+                            barSlot = page,
+                        )
+                        BottomBarEntry.Drafts -> DraftsScreen(
+                            outerPadding = padding,
+                            contentBackdrop = tabBackdrop,
+                            showBackButton = false,
+                            returnTop = entryReturnTop,
+                            barSlot = page,
+                        )
+                        BottomBarEntry.Downloads -> DownloadManagerScreen(
+                            outerPadding = padding,
+                            contentBackdrop = tabBackdrop,
+                            showBackButton = false,
+                            returnTop = entryReturnTop,
+                            barSlot = page,
+                        )
+                        BottomBarEntry.AppUpdate -> AppUpdateScreen(
+                            outerPadding = padding,
+                            contentBackdrop = tabBackdrop,
+                            showBackButton = false,
+                            returnTop = entryReturnTop,
+                            barSlot = page,
+                        )
+                        BottomBarEntry.Settings -> SettingsScreen(
+                            outerPadding = padding,
+                            contentBackdrop = tabBackdrop,
+                            showBackButton = false,
+                            returnTop = entryReturnTop,
+                            barSlot = page,
                         )
                     }
                 }
@@ -550,6 +823,82 @@ private fun UpdateBallCountBadge(
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 style = countStyle,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BottomBarEntriesMenu(
+    show: Boolean,
+    alignment: PopupPositionProvider.Align,
+    entries: List<BottomBarEntry>,
+    activeEntry: BottomBarEntry,
+    unreadTotal: Int,
+    onSelectEntry: (BottomBarEntry) -> Unit,
+    onEditBottomBar: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    OverlayListPopup(
+        show = show,
+        alignment = alignment,
+        onDismissRequest = onDismiss,
+    ) {
+        ListPopupColumn {
+            val totalOptions = entries.size + 1
+            entries.forEachIndexed { index, entry ->
+                val isSelected = activeEntry == entry
+                val itemLabel = if (entry == BottomBarEntry.Notifications && unreadTotal > 0) {
+                    "${entry.label}（$unreadTotal）"
+                } else {
+                    entry.label
+                }
+                DropdownImpl(
+                    item = DropdownItem(
+                        text = itemLabel,
+                        icon = { iconModifier ->
+                            Box(iconModifier, contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isSelected) entry.selectedIcon else entry.icon,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = if (isSelected) {
+                                        COUITheme.colorScheme.primary
+                                    } else {
+                                        COUITheme.colorScheme.onSurface
+                                    },
+                                )
+                            }
+                        },
+                    ),
+                    optionSize = totalOptions,
+                    isSelected = isSelected,
+                    index = index,
+                    groupKey = "bottom-bar-entries",
+                    role = Role.Button,
+                    onSelectedIndexChange = { onSelectEntry(entry) },
+                )
+            }
+            DropdownImpl(
+                item = DropdownItem(
+                    text = "底栏编辑",
+                    icon = { iconModifier ->
+                        Box(iconModifier, contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = COUIIcons.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = COUITheme.colorScheme.onSurface,
+                            )
+                        }
+                    },
+                ),
+                optionSize = totalOptions,
+                isSelected = false,
+                index = entries.size,
+                groupKey = "bottom-bar-edit",
+                role = Role.Button,
+                onSelectedIndexChange = { onEditBottomBar() },
             )
         }
     }

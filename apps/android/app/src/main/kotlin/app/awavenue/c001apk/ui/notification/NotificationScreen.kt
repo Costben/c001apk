@@ -31,6 +31,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +45,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -59,6 +62,7 @@ import app.awavenue.c001apk.ui.chat.MessageRow
 import app.awavenue.c001apk.ui.common.AppBarTitleSize
 import app.awavenue.c001apk.ui.common.AppIcons
 import app.awavenue.c001apk.ui.common.AppPullToRefresh
+import app.awavenue.c001apk.ui.common.ReturnTopController
 import app.awavenue.c001apk.ui.common.TopBarIconButton
 import app.awavenue.c001apk.ui.common.glassSource
 import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
@@ -72,6 +76,8 @@ import app.awavenue.c001apk.ui.feed.FooterStatus
 import app.awavenue.c001apk.ui.feed.LikeCard
 import app.awavenue.c001apk.ui.feed.ListStatus
 import app.awavenue.c001apk.ui.feed.PageLoader
+import app.awavenue.c001apk.ui.nav.LocalAppBarBounds
+import app.awavenue.c001apk.ui.nav.LocalMainPager
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.LocalRouteTransition
 import app.awavenue.c001apk.ui.nav.NotificationType
@@ -100,6 +106,7 @@ import io.github.suqi8.coui.kmp.basic.SearchFilterTopAppBar
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextButton
 import io.github.suqi8.coui.kmp.basic.TopAppBarDefaults
+import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.All
@@ -136,23 +143,46 @@ fun NotificationScreen(
     type: NotificationType = NotificationType.System,
     title: String? = null,
     showShortcuts: Boolean = false,
+    outerPadding: PaddingValues = PaddingValues(0.dp),
+    contentBackdrop: LayerBackdrop? = null,
+    showBackButton: Boolean = true,
+    returnTop: ReturnTopController? = null,
+    barSlot: Int? = null,
 ) {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
     val scrollBehavior = rememberPageScrollBehavior("notification")
-    val backdrop = rememberGlassBackdrop()
+    val ownBackdrop = rememberGlassBackdrop()
+    val backdrop = contentBackdrop ?: ownBackdrop
+    val appBarBounds = LocalAppBarBounds.current
     val scope = rememberCoroutineScope()
+    val isLogin = app.session.isLogin
 
     // True when this page was composed only to be revealed under a back gesture. It is a preview of
     // the page the pop will land on, not the page the user is on, so it must not fetch counters or
     // clear badges the user would still be looking at if the gesture is let go.
     val preview = LocalRouteTransition.current?.preview == true
-
-    LaunchedEffect(Unit) {
-        if (!preview) app.unread.refresh()
+    val mainPager = LocalMainPager.current
+    val onScreen by remember(mainPager, barSlot, preview) {
+        derivedStateOf {
+            !preview && (barSlot == null || mainPager == null || mainPager.currentPage == barSlot)
+        }
     }
-    DisposableEffect(Unit) {
-        onDispose { if (!preview) app.unread.markAllRead() }
+
+    LaunchedEffect(onScreen, isLogin) {
+        if (onScreen && isLogin) app.unread.refresh()
+    }
+    var wasOnScreen by remember { mutableStateOf(false) }
+    LaunchedEffect(onScreen, isLogin) {
+        if (barSlot != null && wasOnScreen && !onScreen && isLogin) {
+            app.unread.markAllRead()
+        }
+        wasOnScreen = onScreen
+    }
+    if (barSlot == null) {
+        DisposableEffect(Unit) {
+            onDispose { if (!preview) app.unread.markAllRead() }
+        }
     }
 
     val initialIndex = remember(type) {
@@ -167,8 +197,8 @@ fun NotificationScreen(
     ) { NotificationCategories.size }
     rememberPageMemoryRecorder("notification", pagerState.currentPage)
 
-    LaunchedEffect(pagerState.currentPage) {
-        if (preview) return@LaunchedEffect
+    LaunchedEffect(onScreen, pagerState.currentPage, isLogin) {
+        if (!onScreen || !isLogin) return@LaunchedEffect
         val currentCategory = NotificationCategories[pagerState.currentPage].type
         app.unread.markRead(*currentCategory.unreadFields)
     }
@@ -238,7 +268,19 @@ fun NotificationScreen(
                     ),
                 )
             }
-            Box(Modifier.fillMaxWidth()) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (barSlot != null) {
+                            Modifier.onGloballyPositioned {
+                                appBarBounds.report(barSlot, it.positionInRoot().y + it.size.height.toFloat())
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
+            ) {
                 // 材质、两行布局与胶囊采样的顺序交给库：材质先录进栏自己的层，两行画在录制之外，
                 // 胶囊采的是「模糊提白之后」的画面，与搜索结果页保持一致。
                 SearchFilterTopAppBar(
@@ -261,14 +303,16 @@ fun NotificationScreen(
                             .padding(start = 16.dp, end = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
-                            Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                        if (showBackButton) {
+                            TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
+                                Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                            }
                         }
                         Text(
                             text = title ?: "消息通知",
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(start = TopAppBarDefaults.NavigationIconGap),
+                                .padding(start = if (showBackButton) TopAppBarDefaults.NavigationIconGap else 4.dp),
                             color = COUITheme.colorScheme.onSurface,
                             fontSize = with(density) { AppBarTitleSize.toSp() },
                             fontWeight = FontWeight(550),
@@ -304,22 +348,46 @@ fun NotificationScreen(
         },
     ) { innerPadding ->
         CompositionLocalProvider(LocalBackdrop provides backdrop) {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize().glassSource(backdrop),
-            ) { page ->
-                ScrollToTopPage(active = page == pagerState.settledPage) {
-                    val categoryType = NotificationCategories[page].type
-                    NotificationPage(
-                        type = categoryType,
-                        scrollBehavior = scrollBehavior,
-                        contentPadding = PaddingValues(
-                            start = 10.dp,
-                            end = 10.dp,
-                            top = innerPadding.calculateTopPadding() + 10.dp,
-                            bottom = innerPadding.calculateBottomPadding() + 10.dp,
+            val bottomPadding = maxOf(
+                innerPadding.calculateBottomPadding(),
+                outerPadding.calculateBottomPadding(),
+            )
+            if (!isLogin) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .glassSource(backdrop)
+                        .padding(
+                            top = innerPadding.calculateTopPadding(),
+                            bottom = bottomPadding,
                         ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    EmptyState(
+                        title = "登录后查看消息通知",
+                        actionText = "登录",
+                        onActionClick = { navigator.push(Route.Login) },
                     )
+                }
+            } else {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize().glassSource(backdrop),
+                ) { page ->
+                    ScrollToTopPage(active = page == pagerState.settledPage) {
+                        val categoryType = NotificationCategories[page].type
+                        NotificationPage(
+                            type = categoryType,
+                            scrollBehavior = scrollBehavior,
+                            returnTop = returnTop.takeIf { page == pagerState.currentPage },
+                            contentPadding = PaddingValues(
+                                start = 10.dp,
+                                end = 10.dp,
+                                top = innerPadding.calculateTopPadding() + 10.dp,
+                                bottom = bottomPadding + 10.dp,
+                            ),
+                        )
+                    }
                 }
             }
         }
@@ -331,6 +399,7 @@ private fun NotificationPage(
     type: NotificationType,
     scrollBehavior: ScrollBehavior,
     contentPadding: PaddingValues,
+    returnTop: ReturnTopController? = null,
 ) {
     val app = LocalApp.current
     val viewModel = viewModel(key = "notification-${type.name}") {
@@ -341,6 +410,7 @@ private fun NotificationPage(
         viewModel = viewModel,
         scrollBehavior = scrollBehavior,
         contentPadding = contentPadding,
+        returnTop = returnTop,
     )
 }
 
@@ -447,12 +517,21 @@ private fun NotificationList(
     viewModel: FeedListViewModel,
     scrollBehavior: ScrollBehavior,
     contentPadding: PaddingValues,
+    returnTop: ReturnTopController? = null,
     leading: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val navigator = LocalNavigator.current
     val listState = rememberPageListState("notification-${type.name}")
     BindScrollToTop(listState)
+    if (returnTop != null) {
+        LaunchedEffect(listState, returnTop) {
+            returnTop.events.collect {
+                if (listState.firstVisibleItemIndex > 20) listState.scrollToItem(20)
+                listState.animateScrollToItem(0)
+            }
+        }
+    }
     // Reading a conversation drops its unread badge, the way the Flutter list clears it on tap.
     var clearedMessages by remember { mutableStateOf(emptySet<String>()) }
     LaunchedEffect(viewModel.refreshError) {

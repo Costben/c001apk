@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.awavenue.c001apk.data.Draft
 import app.awavenue.c001apk.ui.LocalApp
+import app.awavenue.c001apk.ui.common.ReturnTopController
 import app.awavenue.c001apk.ui.common.TopBarIconButton
 import app.awavenue.c001apk.ui.common.appDialogButtonColors
 import app.awavenue.c001apk.ui.common.fromToday
@@ -60,6 +62,7 @@ import io.github.suqi8.coui.kmp.basic.SwipeRevealAction
 import io.github.suqi8.coui.kmp.basic.SwipeRevealBox
 import io.github.suqi8.coui.kmp.basic.SwipeRevealDefaults
 import io.github.suqi8.coui.kmp.basic.rememberSwipeRevealState
+import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.core.ExperimentalCOUIApi
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -80,14 +83,29 @@ import java.io.File
  */
 @OptIn(ExperimentalCOUIApi::class)
 @Composable
-fun DraftsScreen() {
+fun DraftsScreen(
+    outerPadding: PaddingValues = PaddingValues(0.dp),
+    contentBackdrop: LayerBackdrop? = null,
+    showBackButton: Boolean = true,
+    returnTop: ReturnTopController? = null,
+    barSlot: Int? = null,
+) {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
     val scrollBehavior = rememberPageScrollBehavior("drafts")
-    val backdrop = rememberGlassBackdrop()
+    val ownBackdrop = rememberGlassBackdrop()
+    val backdrop = contentBackdrop ?: ownBackdrop
     val appBarBounds = LocalAppBarBounds.current
     val listState = rememberPageListState("drafts")
     BindScrollToTop(listState)
+    if (returnTop != null) {
+        LaunchedEffect(listState, returnTop) {
+            returnTop.events.collect {
+                if (listState.firstVisibleItemIndex > 20) listState.scrollToItem(20)
+                listState.animateScrollToItem(0)
+            }
+        }
+    }
     var editing by remember { mutableStateOf<Draft?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
     val drafts = app.drafts.drafts
@@ -99,17 +117,23 @@ fun DraftsScreen() {
                 SmallTopAppBar(
                     title = "草稿箱",
                     modifier = Modifier.onGloballyPositioned {
-                        appBarBounds.reportPage(
-                            Route.Drafts,
-                            it.positionInRoot().y + it.size.height,
-                        )
+                        val bottom = it.positionInRoot().y + it.size.height
+                        if (barSlot != null) {
+                            appBarBounds.report(barSlot, bottom)
+                        } else {
+                            appBarBounds.reportPage(Route.Drafts, bottom)
+                        }
                     },
                     gradientGlass = true,
                     scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        TopBarIconButton(onClick = { navigator.pop() }) {
-                            Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                    navigationIcon = if (showBackButton) {
+                        {
+                            TopBarIconButton(onClick = { navigator.pop() }) {
+                                Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                            }
                         }
+                    } else {
+                        {}
                     },
                     actions = {
                         TopBarIconButton(onClick = { navigator.push(Route.TemplateImport) }) {
@@ -129,6 +153,10 @@ fun DraftsScreen() {
             LocalBackdrop provides backdrop,
             LocalFeedListState provides listState,
         ) {
+            val bottomPadding = maxOf(
+                innerPadding.calculateBottomPadding(),
+                outerPadding.calculateBottomPadding(),
+            )
             if (drafts.isEmpty()) {
                 Box(
                     Modifier
@@ -136,7 +164,7 @@ fun DraftsScreen() {
                         .glassSource(backdrop)
                         .padding(
                             top = innerPadding.calculateTopPadding(),
-                            bottom = innerPadding.calculateBottomPadding(),
+                            bottom = bottomPadding,
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -154,7 +182,7 @@ fun DraftsScreen() {
                         start = 10.dp,
                         top = innerPadding.calculateTopPadding() + 10.dp,
                         end = 10.dp,
-                        bottom = innerPadding.calculateBottomPadding() + 10.dp,
+                        bottom = bottomPadding + 10.dp,
                     ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {

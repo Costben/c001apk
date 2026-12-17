@@ -49,6 +49,7 @@ import app.awavenue.c001apk.ui.common.ReturnTopController
 import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
 import app.awavenue.c001apk.ui.feed.FeedList
 import app.awavenue.c001apk.ui.feed.FeedListViewModel
+import app.awavenue.c001apk.ui.feed.ListStatus
 import app.awavenue.c001apk.ui.feed.PageLoader
 import app.awavenue.c001apk.ui.nav.LocalAppBarBounds
 import app.awavenue.c001apk.ui.nav.LocalMainPager
@@ -62,13 +63,16 @@ import io.github.suqi8.coui.kmp.basic.AppBarBlurOverlay
 import io.github.suqi8.coui.kmp.basic.AppBarBlurOverlayDefaults
 import io.github.suqi8.coui.kmp.basic.BindTopAppBarScrollReset
 import io.github.suqi8.coui.kmp.basic.COUIScrollBehavior
+import io.github.suqi8.coui.kmp.basic.ChipTabData
 import io.github.suqi8.coui.kmp.basic.ChipTabDefaults
+import io.github.suqi8.coui.kmp.basic.ChipTabGroup
 import io.github.suqi8.coui.kmp.basic.DropdownItem
 import io.github.suqi8.coui.kmp.basic.DropdownImpl
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.ListPopupColumn
 import io.github.suqi8.coui.kmp.basic.PopupPositionProvider
 import io.github.suqi8.coui.kmp.basic.Scaffold
+import io.github.suqi8.coui.kmp.basic.ScrollBehavior
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.rememberTopAppBarState
 import io.github.suqi8.coui.kmp.basic.scrollToTopOnTap
@@ -80,18 +84,18 @@ import io.github.suqi8.coui.kmp.overlay.OverlayListPopup
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
 
-/** The 关注 page's contents, in the order the Flutter menu lists them. */
+/** The 关注 page's contents, with 全部关注 first as the default stream. */
 enum class FollowSelection(val value: Int, val label: String) {
+    All(0, "全部关注"),
     Users(1, "用户关注"),
     Topics(2, "话题关注"),
     Products(3, "数码关注"),
     Apps(4, "应用关注"),
-    All(0, "全部关注"),
     Local(5, "悄悄关注"),
     ;
 
     companion object {
-        fun of(value: Int) = entries.firstOrNull { it.value == value } ?: Users
+        fun of(value: Int) = entries.firstOrNull { it.value == value } ?: All
     }
 }
 
@@ -125,7 +129,6 @@ fun FollowScreen(
     val navigator = LocalNavigator.current
     val isLogin = app.session.isLogin
     val selection = FollowSelection.of(app.settings.followSelection)
-    val showLocal = !isLogin || selection == FollowSelection.Local
     var menu by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
@@ -290,29 +293,15 @@ fun FollowScreen(
                 bottom = outerPadding.calculateBottomPadding() + 12.dp,
             )
             Box(Modifier.fillMaxSize().glassSource(backdrop)) {
-                if (showLocal) {
-                    LocalFollowFeed(returnTop = returnTop, scrollBehavior = scrollBehavior, contentPadding = contentPadding)
-                } else {
-                    // Each stream is filtered server-side and personalised, so its cached pages belong to
-                    // one category of one account; switching starts again from the first page.
-                    val viewModel = viewModel(key = "follow-${selection.name}-${app.session.uid}") {
-                        FeedListViewModel(
-                            PageLoader { page, first, last ->
-                                app.repository.dataList(followUrl(selection), selection.label, page, first, last)
-                            },
-                            app::contentGate,
-                        )
-                    }
-                    FeedList(
-                        viewModel = viewModel,
-                        scrollBehavior = scrollBehavior,
-                        returnTop = returnTop,
-                        contentPadding = contentPadding,
-                        // A refresh on this page brings the newest follows to the top; return there
-                        // so they are seen, as the 微博 and B 站 timelines do.
-                        returnTopOnRefresh = true,
-                    )
-                }
+                FollowStreamContent(
+                    isLogin = isLogin,
+                    selection = selection,
+                    returnTop = returnTop,
+                    scrollBehavior = scrollBehavior,
+                    contentPadding = contentPadding,
+                    keyPrefix = "follow",
+                    localKeyPrefix = "local-follow",
+                )
                 InPlaceSearchPanel(
                     state = search,
                     historyTop = barBottom,
@@ -345,6 +334,119 @@ fun FollowScreen(
             }
         }
     }
+}
+
+/**
+ * 首页标签栏里的「关注」页面：复用 [app.settings.followSelection] 与未登录本地关注逻辑，
+ * 并在已登录时提供顶部分类切换条。
+ */
+@Composable
+fun HomeFollowPage(
+    returnTop: ReturnTopController?,
+    scrollBehavior: ScrollBehavior,
+    contentPadding: PaddingValues,
+) {
+    val app = LocalApp.current
+    val isLogin = app.session.isLogin
+    val selection = FollowSelection.of(app.settings.followSelection)
+    val selectionBar: (@Composable () -> Unit)? = if (isLogin) {
+        {
+            FollowSelectionChips(
+                selected = selection,
+                onSelect = { app.settings.updateFollowSelection(it.value) },
+            )
+        }
+    } else {
+        null
+    }
+
+    FollowStreamContent(
+        isLogin = isLogin,
+        selection = selection,
+        returnTop = returnTop,
+        scrollBehavior = scrollBehavior,
+        contentPadding = contentPadding,
+        keyPrefix = "home-follow",
+        localKeyPrefix = "home-local-follow",
+        header = selectionBar,
+    )
+}
+
+@Composable
+private fun FollowStreamContent(
+    isLogin: Boolean,
+    selection: FollowSelection,
+    returnTop: ReturnTopController?,
+    scrollBehavior: ScrollBehavior,
+    contentPadding: PaddingValues,
+    keyPrefix: String,
+    localKeyPrefix: String,
+    header: (@Composable () -> Unit)? = null,
+) {
+    val app = LocalApp.current
+    val showLocal = !isLogin || selection == FollowSelection.Local
+    if (showLocal) {
+        LocalFollowFeed(
+            returnTop = returnTop,
+            scrollBehavior = scrollBehavior,
+            contentPadding = contentPadding,
+            viewModelKeyPrefix = localKeyPrefix,
+            header = header,
+        )
+    } else {
+        // Each stream is filtered server-side and personalised, so its cached pages belong to
+        // one category of one account; switching starts again from the first page.
+        val viewModel = viewModel(key = "$keyPrefix-${selection.name}-${app.session.uid}") {
+            FeedListViewModel(
+                PageLoader { page, first, last ->
+                    app.repository.dataList(followUrl(selection), selection.label, page, first, last)
+                },
+                app::contentGate,
+            )
+        }
+        Box(Modifier.fillMaxSize()) {
+            FeedList(
+                viewModel = viewModel,
+                scrollBehavior = scrollBehavior,
+                returnTop = returnTop,
+                contentPadding = contentPadding,
+                header = header,
+                // A refresh on this page brings the newest follows to the top; return there
+                // so they are seen, as the 微博 and B 站 timelines do.
+                returnTopOnRefresh = true,
+            )
+            // Keep the category chips reachable if the active follow category is empty or errors.
+            if (header != null && (viewModel.status == ListStatus.Empty || viewModel.status is ListStatus.Error)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = contentPadding.calculateTopPadding()),
+                ) {
+                    header()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FollowSelectionChips(
+    selected: FollowSelection,
+    onSelect: (FollowSelection) -> Unit,
+) {
+    val chipTabs = remember { FollowSelection.entries.map { ChipTabData(label = it.label) } }
+    val selectedIndex = FollowSelection.entries.indexOf(selected).coerceAtLeast(0)
+    ChipTabGroup(
+        tabs = chipTabs,
+        selectedIndex = selectedIndex,
+        onSelectedChange = { index ->
+            FollowSelection.entries.getOrNull(index)?.let(onSelect)
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+    )
 }
 
 @Composable

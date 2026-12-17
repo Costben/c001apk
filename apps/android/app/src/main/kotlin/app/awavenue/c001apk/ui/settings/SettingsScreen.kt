@@ -1,16 +1,20 @@
 package app.awavenue.c001apk.ui.settings
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import app.awavenue.c001apk.ui.common.ReturnTopController
 import app.awavenue.c001apk.ui.common.TopBarIconButton
 import app.awavenue.c001apk.ui.common.rememberHapticClick
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.Route
+import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.basic.CardListPosition
 import io.github.suqi8.coui.kmp.basic.DropdownImpl
 import io.github.suqi8.coui.kmp.basic.DropdownItem
@@ -27,6 +31,7 @@ import io.github.suqi8.coui.kmp.icon.dualtone.Appearance
 import io.github.suqi8.coui.kmp.icon.dualtone.BrowseList
 import io.github.suqi8.coui.kmp.icon.dualtone.Device
 import io.github.suqi8.coui.kmp.icon.dualtone.Downloads
+import io.github.suqi8.coui.kmp.icon.dualtone.FloatingWindowActive
 import io.github.suqi8.coui.kmp.icon.dualtone.FollowShield
 import io.github.suqi8.coui.kmp.icon.dualtone.InteractionSliders
 import io.github.suqi8.coui.kmp.icon.dualtone.Message
@@ -40,13 +45,24 @@ import io.github.suqi8.coui.kmp.preference.ArrowPreference
  * Rows carry only their title; the details of each category live on its own page.
  */
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(
+    outerPadding: PaddingValues = PaddingValues(0.dp),
+    contentBackdrop: LayerBackdrop? = null,
+    showBackButton: Boolean = true,
+    returnTop: ReturnTopController? = null,
+    barSlot: Int? = null,
+) {
     val navigator = LocalNavigator.current
     var menu by remember { mutableStateOf(false) }
 
     SettingsSubPage(
         title = "设置",
         scrollKey = "settings",
+        outerPadding = outerPadding,
+        contentBackdrop = contentBackdrop,
+        showBackButton = showBackButton,
+        returnTop = returnTop,
+        barSlot = barSlot,
         actions = {
             Box {
                 TopBarIconButton(onClick = rememberHapticClick { menu = true }) {
@@ -114,6 +130,15 @@ fun SettingsScreen() {
                     centerStartAction = true,
                     cardListPosition = CardListPosition.Middle,
                     onClick = rememberHapticClick { navigator.push(Route.SettingsBrowse) },
+                )
+                ArrowPreference(
+                    title = "底栏编辑",
+                    startAction = {
+                        SettingsSemanticIcon(COUIIcons.DualTone.FloatingWindowActive, COUISemanticIconTint.Blue)
+                    },
+                    centerStartAction = true,
+                    cardListPosition = CardListPosition.Middle,
+                    onClick = rememberHapticClick { navigator.push(Route.SettingsBottomBar) },
                 )
                 ArrowPreference(
                     title = "关注与屏蔽",

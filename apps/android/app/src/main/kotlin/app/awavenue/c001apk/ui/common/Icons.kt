@@ -119,4 +119,25 @@ object AppIcons {
     val DownloadOutlined: ImageVector get() = COUIIcons.Line.LineDownload
 
     val ChevronDown: ImageVector get() = COUIIcons.Line.LineChevronDown
+
+    /** 6-dot vertical reorder handle for draggable list rows. */
+    val DragHandle: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "DragHandle",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).addPath(
+            pathData = addPathNodes(
+                "M9,5.5 A1.35,1.35 0 1,0 9,8.2 A1.35,1.35 0 1,0 9,5.5 Z " +
+                    "M15,5.5 A1.35,1.35 0 1,0 15,8.2 A1.35,1.35 0 1,0 15,5.5 Z " +
+                    "M9,10.65 A1.35,1.35 0 1,0 9,13.35 A1.35,1.35 0 1,0 9,10.65 Z " +
+                    "M15,10.65 A1.35,1.35 0 1,0 15,13.35 A1.35,1.35 0 1,0 15,10.65 Z " +
+                    "M9,15.8 A1.35,1.35 0 1,0 9,18.5 A1.35,1.35 0 1,0 9,15.8 Z " +
+                    "M15,15.8 A1.35,1.35 0 1,0 15,18.5 A1.35,1.35 0 1,0 15,15.8 Z",
+            ),
+            fill = SolidColor(Color.Black),
+        ).build()
+    }
 }

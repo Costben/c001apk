@@ -16,6 +16,11 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import app.awavenue.c001apk.data.stores.StoreSource
 import app.awavenue.c001apk.ui.home.HomeTab
+import app.awavenue.c001apk.ui.main.DEFAULT_BOTTOM_BAR_ITEM_NAMES
+import app.awavenue.c001apk.ui.main.BottomBarEntry
+import app.awavenue.c001apk.ui.main.normalizeBottomBarItems
+import app.awavenue.c001apk.ui.main.parseBottomBarItems
+import app.awavenue.c001apk.ui.main.resolveBottomBarEntries
 
 enum class DarkMode(val label: String) { System("跟随系统"), Off("始终关闭"), On("始终开启") }
 
@@ -78,12 +83,18 @@ class AppSettings(context: Context) {
     var fontScale by mutableFloatStateOf(prefs.getFloat(KEY_FONT_SCALE, 1f))
         private set
 
-    /** The home tab by name, so adding or dropping a tab never lands on the wrong one. */
-    var homeTab by mutableStateOf(
-        prefs.getString(KEY_HOME_TAB_NAME, null)
-            ?: LEGACY_HOME_TABS.getOrNull(prefs.getInt(KEY_HOME_TAB, 2))?.takeIf { it != "Follow" }
-            ?: "Feed",
-    )
+    /**
+     * The startup home tab by name, so adding or dropping a tab never lands on the wrong one.
+     * Updated from the tab editor ("首页选择"), not on routine tab swipes.
+     */
+    var homeTab by mutableStateOf(readHomeTab())
+        private set
+
+    /**
+     * Ordered list of [HomeTab.name] values. Unknown names are dropped and any newly added
+     * [HomeTab] entries not yet saved are appended in declaration order.
+     */
+    var homeTabOrder by mutableStateOf(readHomeTabOrder())
         private set
 
     /**
@@ -93,8 +104,14 @@ class AppSettings(context: Context) {
         private set
 
     /**
-     * What the 关注 page shows: 1 user / 2 topic / 3 product / 4 app / 0 all / 5 the local list. An
-     * explicit category from the old 关注内容 setting carries over; the old mixed default becomes 用户.
+     * Ordered list of enabled [BottomBarEntry.name] items on the floating bottom bar.
+     */
+    var bottomBarItems by mutableStateOf(readBottomBarItems())
+        private set
+
+    /**
+     * What the 关注 page shows: 0 all / 1 user / 2 topic / 3 product / 4 app / 5 the local list. An
+     * explicit category from the old 关注内容 setting carries over; when unset it defaults to 全部关注.
      */
     var followSelection by mutableIntStateOf(readFollowSelection())
         private set
@@ -264,7 +281,24 @@ class AppSettings(context: Context) {
 
     fun updateFontScale(value: Float) = put { putFloat(KEY_FONT_SCALE, value) }.also { fontScale = value }
 
-    fun updateHomeTab(value: String) = put { putString(KEY_HOME_TAB_NAME, value) }.also { homeTab = value }
+    fun updateHomeTab(value: String) {
+        val normalized = value.takeIf { it in HOME_TAB_NAMES } ?: HomeTab.Feed.name
+        put { putString(KEY_HOME_TAB_NAME, normalized) }
+        homeTab = normalized
+    }
+
+    /** Persists [value] in order, dropping unknown names and appending any missing [HomeTab]s. */
+    fun updateHomeTabOrder(value: List<String>) {
+        val normalized = normalizeHomeTabOrder(value)
+        put { putString(KEY_HOME_TAB_ORDER, normalized.joinToString(",")) }
+        homeTabOrder = normalized
+    }
+
+    /** All [HomeTab]s in the user's persisted order. */
+    fun allOrderedHomeTabs(): List<HomeTab> = orderedAllHomeTabs(homeTabOrder)
+
+    /** Visible [HomeTab]s in the user's persisted order; falls back to all ordered tabs if all hidden. */
+    fun orderedHomeTabs(): List<HomeTab> = orderedVisibleHomeTabs(homeTabOrder, hiddenHomeTabs)
 
     /** Stores [value] by name, dropping anything that is not a current [HomeTab]. */
     fun updateHiddenHomeTabs(value: Set<String>) {
@@ -272,6 +306,16 @@ class AppSettings(context: Context) {
         put { putString(KEY_HIDDEN_HOME_TABS, normalized.joinToString(",")) }
         hiddenHomeTabs = normalized
     }
+
+    fun updateBottomBarItems(value: List<String>) {
+        val normalized = normalizeBottomBarItems(value)
+        put { putString(KEY_BOTTOM_BAR_ITEMS, normalized.joinToString(",")) }
+        bottomBarItems = normalized
+    }
+
+    fun resetBottomBarItems() = updateBottomBarItems(DEFAULT_BOTTOM_BAR_ITEM_NAMES)
+
+    fun resolvedBottomBarEntries(): List<BottomBarEntry> = resolveBottomBarEntries(bottomBarItems)
 
     fun updateFollowSelection(value: Int) = put { putInt(KEY_FOLLOW_SELECTION, value) }.also { followSelection = value }
 
@@ -449,10 +493,10 @@ class AppSettings(context: Context) {
         seedColor = prefs.getInt(KEY_SEED_COLOR, 0)
         monetColoring = prefs.getBoolean(KEY_MONET_COLORING, false)
         fontScale = prefs.getFloat(KEY_FONT_SCALE, 1f)
-        homeTab = prefs.getString(KEY_HOME_TAB_NAME, null)
-            ?: LEGACY_HOME_TABS.getOrNull(prefs.getInt(KEY_HOME_TAB, 2))?.takeIf { it != "Follow" }
-            ?: "Feed"
+        homeTab = readHomeTab()
+        homeTabOrder = readHomeTabOrder()
         hiddenHomeTabs = readHiddenHomeTabs()
+        bottomBarItems = readBottomBarItems()
         followSelection = readFollowSelection()
         openInBrowser = prefs.getBoolean(KEY_OPEN_IN_BROWSER, false)
         predictiveBack = prefs.getBoolean(KEY_PREDICTIVE_BACK, true)
@@ -494,6 +538,15 @@ class AppSettings(context: Context) {
             ?: DeviceParams.generate(szlmId).also(::writeDeviceParams)
     }
 
+    private fun readHomeTab(): String {
+        val saved = prefs.getString(KEY_HOME_TAB_NAME, null)
+            ?: LEGACY_HOME_TABS.getOrNull(prefs.getInt(KEY_HOME_TAB, 2))
+        return saved?.takeIf { it in HOME_TAB_NAMES } ?: HomeTab.Feed.name
+    }
+
+    private fun readHomeTabOrder(): List<String> =
+        parseHomeTabOrder(prefs.getString(KEY_HOME_TAB_ORDER, null))
+
     private fun readHiddenHomeTabs(): Set<String> =
         prefs.getString(KEY_HIDDEN_HOME_TABS, null)
             ?.split(',')
@@ -501,8 +554,11 @@ class AppSettings(context: Context) {
             ?.toSet()
             .orEmpty()
 
+    private fun readBottomBarItems(): List<String> =
+        parseBottomBarItems(prefs.getString(KEY_BOTTOM_BAR_ITEMS, null))
+
     private fun readFollowSelection(): Int =
-        prefs.getInt(KEY_FOLLOW_SELECTION, prefs.getInt(KEY_FOLLOW_TYPE, 0).takeIf { it in 1..4 } ?: 1)
+        prefs.getInt(KEY_FOLLOW_SELECTION, prefs.getInt(KEY_FOLLOW_TYPE, 0).takeIf { it in 0..4 } ?: 0)
 
     private fun readEnabledStoreSources(): Set<String> =
         prefs.getString(KEY_ENABLED_STORE_SOURCES, null)?.let { raw ->
@@ -590,9 +646,12 @@ class AppSettings(context: Context) {
         const val KEY_FONT_SCALE = "fontScale"
         const val KEY_HOME_TAB = "homeTab"
         const val KEY_HOME_TAB_NAME = "homeTabName"
+        const val KEY_HOME_TAB_ORDER = "homeTabOrder"
         const val KEY_HIDDEN_HOME_TABS = "hiddenHomeTabs"
-        /** The tab names [KEY_HIDDEN_HOME_TABS] may contain; anything else is dropped on read. */
+        const val KEY_BOTTOM_BAR_ITEMS = "bottomBarItems"
+        /** The tab names [KEY_HIDDEN_HOME_TABS] and [KEY_HOME_TAB_ORDER] may contain. */
         val HOME_TAB_NAMES = HomeTab.entries.mapTo(mutableSetOf()) { it.name }
+        val DEFAULT_HOME_TAB_ORDER = HomeTab.entries.map { it.name }
         /** The tab order the index under [KEY_HOME_TAB] was saved against, 关注 still first. */
         val LEGACY_HOME_TABS = listOf("Follow", "App", "Feed", "Hot", "Topic", "Product", "CoolPic")
         const val KEY_FOLLOW_TYPE = "followType"
@@ -643,3 +702,39 @@ class AppSettings(context: Context) {
         )
     }
 }
+
+private val HOME_TAB_BY_NAME: Map<String, HomeTab> = HomeTab.entries.associateBy { it.name }
+private val ALL_HOME_TAB_ORDER: List<String> = HomeTab.entries.map { it.name }
+
+/** Keeps known [HomeTab] names in [names]'s order without duplicates, appending missing tabs. */
+internal fun normalizeHomeTabOrder(names: Iterable<String>): List<String> {
+    val result = ArrayList<String>(HomeTab.entries.size)
+    val seen = HashSet<String>(HomeTab.entries.size)
+    for (name in names) {
+        if (name in HOME_TAB_BY_NAME && seen.add(name)) {
+            result += name
+        }
+    }
+    for (defaultName in ALL_HOME_TAB_ORDER) {
+        if (seen.add(defaultName)) {
+            result += defaultName
+        }
+    }
+    return result
+}
+
+internal fun parseHomeTabOrder(raw: String?): List<String> =
+    if (raw.isNullOrBlank()) ALL_HOME_TAB_ORDER else normalizeHomeTabOrder(raw.split(','))
+
+internal fun orderedAllHomeTabs(order: List<String>): List<HomeTab> =
+    normalizeHomeTabOrder(order).mapNotNull { HOME_TAB_BY_NAME[it] }
+
+internal fun orderedVisibleHomeTabs(order: List<String>, hidden: Set<String>): List<HomeTab> {
+    val ordered = orderedAllHomeTabs(order)
+    return ordered.filterNot { it.name in hidden }.ifEmpty { ordered }
+}
+
+/** Resolves the startup page index for [tabs], falling back to Feed then index 0. */
+internal fun resolveStartupHomeTabIndex(tabs: List<HomeTab>, preferredName: String): Int =
+    tabs.indexOfFirst { it.name == preferredName }.takeIf { it >= 0 }
+        ?: tabs.indexOf(HomeTab.Feed).coerceAtLeast(0)

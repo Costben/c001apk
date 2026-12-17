@@ -3,8 +3,12 @@ package app.awavenue.c001apk.ui.settings
 import androidx.compose.runtime.Composable
 import app.awavenue.c001apk.data.HistoryCardMode
 import app.awavenue.c001apk.ui.LocalApp
+import app.awavenue.c001apk.ui.common.rememberHapticClick
+import app.awavenue.c001apk.ui.nav.LocalNavigator
+import app.awavenue.c001apk.ui.nav.Route
 import io.github.suqi8.coui.kmp.basic.CardListPosition
 import io.github.suqi8.coui.kmp.basic.SmallTitle
+import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
 import io.github.suqi8.coui.kmp.preference.SwitchPreference
 
@@ -12,8 +16,20 @@ import io.github.suqi8.coui.kmp.preference.SwitchPreference
 @Composable
 fun SettingsBrowseScreen() {
     val settings = LocalApp.current.settings
+    val navigator = LocalNavigator.current
 
     SettingsSubPage(title = "浏览", scrollKey = "settings-browse") {
+        item {
+            SmallTitle("导航")
+            SettingsGroupCard {
+                ArrowPreference(
+                    title = "底栏编辑",
+                    summary = "自定义底栏显示的常用入口与排列顺序",
+                    cardListPosition = CardListPosition.Full,
+                    onClick = rememberHapticClick { navigator.push(Route.SettingsBottomBar) },
+                )
+            }
+        }
         item {
             SmallTitle("首页内容")
             SettingsGroupCard {

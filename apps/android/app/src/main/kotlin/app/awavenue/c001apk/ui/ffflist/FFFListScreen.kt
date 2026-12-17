@@ -10,13 +10,17 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.awavenue.c001apk.data.HistoryType
 import app.awavenue.c001apk.ui.LocalApp
 import app.awavenue.c001apk.ui.carousel.CarouselContent
+import app.awavenue.c001apk.ui.common.ReturnTopController
 import app.awavenue.c001apk.ui.common.appTabRowColors
 import app.awavenue.c001apk.ui.common.glassSource
 import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
@@ -26,11 +30,14 @@ import app.awavenue.c001apk.ui.feed.FeedListViewModel
 import app.awavenue.c001apk.ui.feed.PageLoader
 import app.awavenue.c001apk.ui.history.HistoryScreen
 import app.awavenue.c001apk.ui.nav.FFFListType
+import app.awavenue.c001apk.ui.nav.LocalAppBarBounds
 import app.awavenue.c001apk.ui.nav.LocalNavigator
+import app.awavenue.c001apk.ui.nav.Route
 import app.awavenue.c001apk.ui.nav.pageMemoryPage
 import app.awavenue.c001apk.ui.nav.rememberPageMemoryRecorder
 import app.awavenue.c001apk.ui.nav.rememberPageScrollBehavior
 import app.awavenue.c001apk.ui.theme.CappedChromeFontDensity
+import io.github.suqi8.coui.kmp.basic.EmptyState
 import io.github.suqi8.coui.kmp.basic.Icon
 import app.awavenue.c001apk.ui.common.TopBarIconButton
 import io.github.suqi8.coui.kmp.basic.Scaffold
@@ -38,6 +45,7 @@ import io.github.suqi8.coui.kmp.basic.ScrollBehavior
 import io.github.suqi8.coui.kmp.basic.ScrollToTopPage
 import io.github.suqi8.coui.kmp.basic.TabRowWithContour
 import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
+import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronBackward
@@ -62,15 +70,34 @@ private fun fffUrl(type: FFFListType): String = when (type) {
 }
 
 @Composable
-fun FFFListScreen(type: FFFListType, uid: String?, id: String?, title: String?) {
+fun FFFListScreen(
+    type: FFFListType,
+    uid: String?,
+    id: String?,
+    title: String?,
+    outerPadding: PaddingValues = PaddingValues(0.dp),
+    contentBackdrop: LayerBackdrop? = null,
+    showBackButton: Boolean = true,
+    returnTop: ReturnTopController? = null,
+    barSlot: Int? = null,
+) {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
     val scope = rememberCoroutineScope()
     val scrollBehavior = rememberPageScrollBehavior("fff-list")
-    val backdrop = rememberGlassBackdrop()
+    val ownBackdrop = rememberGlassBackdrop()
+    val backdrop = contentBackdrop ?: ownBackdrop
+    val appBarBounds = LocalAppBarBounds.current
 
     if (type == FFFListType.Fav || type == FFFListType.History) {
-        HistoryScreen(if (type == FFFListType.Fav) HistoryType.Fav else HistoryType.History)
+        HistoryScreen(
+            type = if (type == FFFListType.Fav) HistoryType.Fav else HistoryType.History,
+            outerPadding = outerPadding,
+            contentBackdrop = contentBackdrop,
+            showBackButton = showBackButton,
+            returnTop = returnTop,
+            barSlot = barSlot,
+        )
         return
     }
 
@@ -105,12 +132,23 @@ fun FFFListScreen(type: FFFListType, uid: String?, id: String?, title: String?) 
             CompositionLocalProvider(LocalBackdrop provides backdrop) {
                 SmallTopAppBar(
                     title = titleText,
+                    modifier = if (barSlot != null) {
+                        Modifier.onGloballyPositioned {
+                            appBarBounds.report(barSlot, it.positionInRoot().y + it.size.height.toFloat())
+                        }
+                    } else {
+                        Modifier
+                    },
                     gradientGlass = true,
                     scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
-                            Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                    navigationIcon = if (showBackButton) {
+                        {
+                            TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
+                                Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                            }
                         }
+                    } else {
+                        {}
                     },
                     bottomContent = {
                         if (tabs != null) {
@@ -130,11 +168,32 @@ fun FFFListScreen(type: FFFListType, uid: String?, id: String?, title: String?) 
         },
     ) { innerPadding ->
         CompositionLocalProvider(LocalBackdrop provides backdrop) {
+            val bottomPadding = maxOf(
+                innerPadding.calculateBottomPadding(),
+                outerPadding.calculateBottomPadding(),
+            )
             val contentPadding = PaddingValues(
                 top = innerPadding.calculateTopPadding() + 12.dp,
-                bottom = innerPadding.calculateBottomPadding() + 12.dp,
+                bottom = bottomPadding + 12.dp,
             )
-            if (tabs == null) {
+            if (type == FFFListType.Collection && !app.session.isLogin) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .glassSource(backdrop)
+                        .padding(
+                            top = innerPadding.calculateTopPadding(),
+                            bottom = bottomPadding,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    EmptyState(
+                        title = "登录后查看云端收藏",
+                        actionText = "登录",
+                        onActionClick = { navigator.push(Route.Login) },
+                    )
+                }
+            } else if (tabs == null) {
                 Box(Modifier.fillMaxSize().glassSource(backdrop)) {
                     FFFContent(
                         type = type,
@@ -142,6 +201,7 @@ fun FFFListScreen(type: FFFListType, uid: String?, id: String?, title: String?) 
                         id = id,
                         scrollBehavior = scrollBehavior,
                         contentPadding = contentPadding,
+                        returnTop = returnTop,
                     )
                 }
             } else {
@@ -202,6 +262,7 @@ private fun FFFContent(
     id: String?,
     scrollBehavior: ScrollBehavior,
     contentPadding: PaddingValues,
+    returnTop: ReturnTopController? = null,
 ) {
     val app = LocalApp.current
     val viewModel = viewModel(key = "${type.name}-$uid-$id") {
@@ -212,5 +273,10 @@ private fun FFFContent(
             app::contentGate,
         )
     }
-    FeedList(viewModel = viewModel, scrollBehavior = scrollBehavior, contentPadding = contentPadding)
+    FeedList(
+        viewModel = viewModel,
+        scrollBehavior = scrollBehavior,
+        contentPadding = contentPadding,
+        returnTop = returnTop,
+    )
 }

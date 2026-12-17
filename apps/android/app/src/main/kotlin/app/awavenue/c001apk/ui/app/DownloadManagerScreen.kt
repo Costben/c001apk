@@ -61,6 +61,7 @@ import app.awavenue.c001apk.platform.ObservePackageInstallEvents
 import app.awavenue.c001apk.platform.installedApps
 import app.awavenue.c001apk.ui.LocalApp
 import app.awavenue.c001apk.ui.common.NetworkImage
+import app.awavenue.c001apk.ui.common.ReturnTopController
 import app.awavenue.c001apk.ui.common.TopBarIconButton
 import app.awavenue.c001apk.ui.common.appDialogButtonColors
 import app.awavenue.c001apk.ui.common.fromToday
@@ -92,6 +93,7 @@ import io.github.suqi8.coui.kmp.basic.SwipeRevealBox
 import io.github.suqi8.coui.kmp.basic.SwipeRevealDefaults
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.rememberSwipeRevealState
+import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.core.ExperimentalCOUIApi
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -132,16 +134,31 @@ private data class DownloadMenuItem(
  */
 @OptIn(ExperimentalCOUIApi::class)
 @Composable
-fun DownloadManagerScreen() {
+fun DownloadManagerScreen(
+    outerPadding: PaddingValues = PaddingValues(0.dp),
+    contentBackdrop: LayerBackdrop? = null,
+    showBackButton: Boolean = true,
+    returnTop: ReturnTopController? = null,
+    barSlot: Int? = null,
+) {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val scrollBehavior = rememberPageScrollBehavior("download-manager")
-    val backdrop = rememberGlassBackdrop()
+    val ownBackdrop = rememberGlassBackdrop()
+    val backdrop = contentBackdrop ?: ownBackdrop
     val appBarBounds = LocalAppBarBounds.current
     val listState = rememberPageListState("download-manager")
     BindScrollToTop(listState)
+    if (returnTop != null) {
+        LaunchedEffect(listState, returnTop) {
+            returnTop.events.collect {
+                if (listState.firstVisibleItemIndex > 20) listState.scrollToItem(20)
+                listState.animateScrollToItem(0)
+            }
+        }
+    }
 
     var installedVersions by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -229,17 +246,23 @@ fun DownloadManagerScreen() {
                 SmallTopAppBar(
                     title = "下载管理",
                     modifier = Modifier.onGloballyPositioned {
-                        appBarBounds.reportPage(
-                            Route.DownloadManager,
-                            it.positionInRoot().y + it.size.height,
-                        )
+                        val bottom = it.positionInRoot().y + it.size.height
+                        if (barSlot != null) {
+                            appBarBounds.report(barSlot, bottom)
+                        } else {
+                            appBarBounds.reportPage(Route.DownloadManager, bottom)
+                        }
                     },
                     gradientGlass = true,
                     scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
-                            Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                    navigationIcon = if (showBackButton) {
+                        {
+                            TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
+                                Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                            }
                         }
+                    } else {
+                        {}
                     },
                     actions = {
                         TopBarIconButton(onClick = rememberHapticClick { sourceSheetOpen = true }) {
@@ -442,6 +465,10 @@ fun DownloadManagerScreen() {
                     },
                     label = "downloadManagerContent",
                 ) { currentStage ->
+                    val bottomPadding = maxOf(
+                        innerPadding.calculateBottomPadding(),
+                        outerPadding.calculateBottomPadding(),
+                    )
                     when (currentStage) {
                         DownloadListStage.Empty -> {
                             Box(
@@ -449,7 +476,7 @@ fun DownloadManagerScreen() {
                                     .fillMaxSize()
                                     .padding(
                                         top = innerPadding.calculateTopPadding(),
-                                        bottom = innerPadding.calculateBottomPadding(),
+                                        bottom = bottomPadding,
                                     ),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -477,7 +504,7 @@ fun DownloadManagerScreen() {
                                     start = 12.dp,
                                     top = innerPadding.calculateTopPadding() + 4.dp,
                                     end = 12.dp,
-                                    bottom = innerPadding.calculateBottomPadding() + 12.dp,
+                                    bottom = bottomPadding + 12.dp,
                                 ),
                             ) {
                                 if (visibleActive.isNotEmpty()) {

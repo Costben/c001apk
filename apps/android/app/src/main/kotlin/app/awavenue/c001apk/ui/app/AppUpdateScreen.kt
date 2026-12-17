@@ -39,6 +39,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -72,6 +74,7 @@ import app.awavenue.c001apk.ui.LocalApp
 import app.awavenue.c001apk.ui.common.AppIcons
 import app.awavenue.c001apk.ui.common.AppPullToRefresh
 import app.awavenue.c001apk.ui.common.NetworkImage
+import app.awavenue.c001apk.ui.common.ReturnTopController
 import app.awavenue.c001apk.ui.common.TopBarIconButton
 import app.awavenue.c001apk.ui.common.fromToday
 import app.awavenue.c001apk.ui.common.glassSource
@@ -81,6 +84,7 @@ import app.awavenue.c001apk.ui.common.rememberHapticClick
 import app.awavenue.c001apk.ui.common.rememberSquircleShape
 import app.awavenue.c001apk.ui.common.toImageBitmap
 import app.awavenue.c001apk.ui.common.toast
+import app.awavenue.c001apk.ui.nav.LocalAppBarBounds
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.rememberPageScrollBehavior
 import app.awavenue.c001apk.ui.text.buildLinkedReleaseText
@@ -107,6 +111,7 @@ import io.github.suqi8.coui.kmp.basic.SwipeRevealDefaults
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextButton
 import io.github.suqi8.coui.kmp.basic.rememberSwipeRevealState
+import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.core.ExperimentalCOUIApi
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -133,13 +138,21 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 @Composable
-fun AppUpdateScreen() {
+fun AppUpdateScreen(
+    outerPadding: PaddingValues = PaddingValues(0.dp),
+    contentBackdrop: LayerBackdrop? = null,
+    showBackButton: Boolean = true,
+    returnTop: ReturnTopController? = null,
+    barSlot: Int? = null,
+) {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val backdrop = rememberGlassBackdrop()
+    val ownBackdrop = rememberGlassBackdrop()
+    val backdrop = contentBackdrop ?: ownBackdrop
     val scrollBehavior = rememberPageScrollBehavior("app-update")
+    val appBarBounds = LocalAppBarBounds.current
 
     var installed by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
     var mergedUpdates by remember { mutableStateOf<List<MergedAppUpdateItem>?>(null) }
@@ -320,12 +333,23 @@ fun AppUpdateScreen() {
             CompositionLocalProvider(LocalBackdrop provides backdrop) {
                 SmallTopAppBar(
                     title = "更新${total?.let { "：$it" } ?: ""}",
+                    modifier = if (barSlot != null) {
+                        Modifier.onGloballyPositioned {
+                            appBarBounds.report(barSlot, it.positionInRoot().y + it.size.height.toFloat())
+                        }
+                    } else {
+                        Modifier
+                    },
                     gradientGlass = true,
                     scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
-                            Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                    navigationIcon = if (showBackButton) {
+                        {
+                            TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
+                                Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                            }
                         }
+                    } else {
+                        {}
                     },
                     actions = {
                         val activeDownloads = ApkDownloadManager.activeCount()
@@ -394,62 +418,79 @@ fun AppUpdateScreen() {
             }
         },
     ) { innerPadding ->
-        Box(Modifier.fillMaxSize().glassSource(backdrop)) {
-            val error = message
-            val list = mergedUpdates
-            when {
-                error != null -> CenterBox(innerPadding) {
-                    EmptyState(
-                        title = error,
-                        actionText = "重试",
-                        onActionClick = {
+        CompositionLocalProvider(LocalBackdrop provides backdrop) {
+            val bottomPadding = maxOf(
+                innerPadding.calculateBottomPadding(),
+                outerPadding.calculateBottomPadding(),
+            )
+            val contentPadding = PaddingValues(
+                top = innerPadding.calculateTopPadding(),
+                bottom = bottomPadding,
+            )
+            Box(Modifier.fillMaxSize().glassSource(backdrop)) {
+                val error = message
+                val list = mergedUpdates
+                when {
+                    error != null -> CenterBox(contentPadding) {
+                        EmptyState(
+                            title = error,
+                            actionText = "重试",
+                            onActionClick = {
+                                forceRefresh = true
+                                attempts++
+                            },
+                        )
+                    }
+                    list == null -> CenterBox(contentPadding) { InfiniteProgressIndicator() }
+                    noSourcesEnabled && list.isEmpty() -> CenterBox(contentPadding) {
+                        EmptyState(
+                            title = "未启用任何更新源",
+                            actionText = "选择更新源",
+                            onActionClick = { sourceSheetOpen = true },
+                        )
+                    }
+                    list.isEmpty() -> CenterBox(contentPadding) {
+                        EmptyState(
+                            title = "全部应用已是最新版本",
+                            actionText = "刷新",
+                            onActionClick = {
+                                forceRefresh = true
+                                attempts++
+                            },
+                        )
+                    }
+                    else -> AppPullToRefresh(
+                        isRefreshing = refreshing,
+                        onRefresh = {
                             forceRefresh = true
                             attempts++
                         },
-                    )
-                }
-                list == null -> CenterBox(innerPadding) { InfiniteProgressIndicator() }
-                noSourcesEnabled && list.isEmpty() -> CenterBox(innerPadding) {
-                    EmptyState(
-                        title = "未启用任何更新源",
-                        actionText = "选择更新源",
-                        onActionClick = { sourceSheetOpen = true },
-                    )
-                }
-                list.isEmpty() -> CenterBox(innerPadding) {
-                    EmptyState(
-                        title = "全部应用已是最新版本",
-                        actionText = "刷新",
-                        onActionClick = {
-                            forceRefresh = true
-                            attempts++
-                        },
-                    )
-                }
-                else -> AppPullToRefresh(
-                    isRefreshing = refreshing,
-                    onRefresh = {
-                        forceRefresh = true
-                        attempts++
-                    },
-                    contentPadding = innerPadding,
-                ) {
-                    val listState = rememberLazyListState()
-                    BindScrollToTop(listState)
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .overScrollVertical()
-                            .nestedScroll(scrollBehavior.nestedScrollConnection),
-                        contentPadding = PaddingValues(
-                            start = 10.dp,
-                            top = innerPadding.calculateTopPadding() + 10.dp,
-                            end = 10.dp,
-                            bottom = innerPadding.calculateBottomPadding() + 10.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = contentPadding,
                     ) {
+                        val listState = rememberLazyListState()
+                        BindScrollToTop(listState)
+                        if (returnTop != null) {
+                            LaunchedEffect(listState, returnTop) {
+                                returnTop.events.collect {
+                                    if (listState.firstVisibleItemIndex > 20) listState.scrollToItem(20)
+                                    listState.animateScrollToItem(0)
+                                }
+                            }
+                        }
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .overScrollVertical()
+                                .nestedScroll(scrollBehavior.nestedScrollConnection),
+                            contentPadding = PaddingValues(
+                                start = 10.dp,
+                                top = innerPadding.calculateTopPadding() + 10.dp,
+                                end = 10.dp,
+                                bottom = bottomPadding + 10.dp,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
                         items(
                             list,
                             key = { it.packageName },
@@ -515,6 +556,7 @@ fun AppUpdateScreen() {
                     }
                 }
             }
+        }
         }
     }
 
