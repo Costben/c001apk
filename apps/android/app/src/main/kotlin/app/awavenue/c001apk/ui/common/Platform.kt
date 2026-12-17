@@ -22,34 +22,87 @@ fun Context.copyText(text: String, hint: String = "已复制") {
     toast(hint)
 }
 
-// [external-link-fix] 正确区分协议相对 / 外部 App scheme / 站内相对路径，避免站外链接被拼到 coolapk 域名后打不开。
-fun Context.openBrowser(url: String) {
-    if (url.isEmpty()) return
-    val target = when {
+private val SchemePrefix = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
+private val SchemeAuthorityPrefix = Regex("^([A-Za-z][A-Za-z0-9+.-]*)://")
+private val WebHostPattern = Regex("^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$")
+private val NonWebFallbackSchemes = setOf("http", "https", "intent", "file", "content", "market", "coolmarket")
+private val XianyuHosts = setOf("2.taobao.com", "goofish.com", "market.m.taobao.com")
+
+internal fun resolveBrowserUrl(raw: String): String? {
+    val url = raw.trim()
+    if (url.isEmpty()) return null
+    return when {
         url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true) -> url
-        url.startsWith("//") -> "https:$url"
-        url.contains("://") -> url
-        else -> "https://www.coolapk.com$url"
-    }
-    val opened = runCatching {
-        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
-    }.isSuccess
-    // 外部 App scheme 没有对应 App（如未装闲鱼）：降级把 scheme 换成 https 打开 H5。
-    if (!opened && target.contains("://") && !target.startsWith("http")) {
-        val fallback = target.replace(Regex("^[A-Za-z][A-Za-z0-9+.-]*://"), "https://")
-        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallback))) }
-            .onFailure { toast("没有可用的浏览器或应用") }
+        url.startsWith("//") -> url.substring(2).takeIf { it.isNotEmpty() }?.let { "https://$it" }
+        SchemePrefix.containsMatchIn(url) -> url
+        url.startsWith("/") -> "https://www.coolapk.com$url"
+        else -> "https://www.coolapk.com/$url"
     }
 }
 
-// [xianyu-open] 闲鱼 H5 链接转 App scheme 唤起；未装闲鱼则降级浏览器 H5。
-fun Context.openXianyuLink(url: String) {
-    if (url.isEmpty()) return
-    val scheme = url.replace(Regex("^https?://"), "fleamarket://")
+/**
+ * Turns an app deep-link whose authority is a web hostname (e.g. `fleamarket://2.taobao.com/...`)
+ * into an HTTPS fallback URL when the target app is not installed. Non-web authorities such as
+ * `bilibili://video/123` return null instead of opening an invalid host in the browser.
+ */
+internal fun fallbackHttpsUrl(target: String): String? {
+    val match = SchemeAuthorityPrefix.find(target) ?: return null
+    val scheme = match.groupValues[1].lowercase()
+    if (scheme in NonWebFallbackSchemes) return null
+    val rest = target.substring(match.range.last + 1)
+    val authority = rest.substringBefore('/').substringBefore('?').substringBefore('#')
+    val host = authority.substringAfterLast('@').substringBefore(':')
+    if (!WebHostPattern.matches(host)) return null
+    return "https://$rest"
+}
+
+/**
+ * Rewrites known Xianyu web hosts to the `fleamarket://` app scheme. Short redirectors such as
+ * `m.tb.cn` return null so they open through the browser instead of landing on an unhandled route
+ * inside the Xianyu app.
+ */
+internal fun xianyuAppSchemeUrl(raw: String): String? {
+    val url = raw.trim()
+    if (url.isEmpty()) return null
+    if (url.startsWith("fleamarket://", ignoreCase = true)) return url
+    val match = SchemeAuthorityPrefix.find(url) ?: return null
+    val scheme = match.groupValues[1].lowercase()
+    if (scheme != "http" && scheme != "https") return null
+    val rest = url.substring(match.range.last + 1)
+    val host = rest.substringBefore('/').substringBefore('?').substringBefore('#')
+        .substringAfterLast('@').substringBefore(':').lowercase()
+    val supported = XianyuHosts.any { host == it || host.endsWith(".$it") }
+    return if (supported) "fleamarket://$rest" else null
+}
+
+fun Context.openBrowser(url: String) {
+    val target = resolveBrowserUrl(url) ?: return
     val opened = runCatching {
-        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(scheme)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
     }.isSuccess
-    if (!opened) openBrowser(url)
+    if (opened) return
+    val fallback = fallbackHttpsUrl(target)
+    if (fallback != null) {
+        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallback))) }
+            .onFailure { toast("没有可用的浏览器或应用") }
+    } else if (target.startsWith("http://", ignoreCase = true) || target.startsWith("https://", ignoreCase = true)) {
+        toast("没有可用的浏览器")
+    } else {
+        toast("没有可用的应用")
+    }
+}
+
+fun Context.openXianyuLink(url: String) {
+    val target = url.trim()
+    if (target.isEmpty()) return
+    val scheme = xianyuAppSchemeUrl(target)
+    if (scheme != null) {
+        val opened = runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(scheme)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.isSuccess
+        if (opened) return
+    }
+    openBrowser(target)
 }
 
 fun Context.shareText(text: String, subject: String? = null) {
@@ -74,10 +127,3 @@ fun Context.shareFile(file: File, mimeType: String, subject: String? = null) {
     runCatching { startActivity(Intent.createChooser(intent, null)) }
 }
 
-/** True when the scheme opens outside the app rather than in the in-app browser. */
-fun isExternalLink(url: String): Boolean {
-    if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
-        return !url.contains("coolapk.com", ignoreCase = true)
-    }
-    return url.contains("://")
-}

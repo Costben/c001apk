@@ -16,6 +16,8 @@ import java.net.URI
 import java.net.URLDecoder
 
 private const val COOLMARKET_SCHEME = "coolmarket://"
+private val ExternalAppSchemePrefix = Regex("^([A-Za-z][A-Za-z0-9+.-]*)://")
+private val BlockedExternalSchemes = setOf("http", "https", "coolmarket", "file", "content")
 
 /**
  * Sends a Coolapk link to the screen that serves it, the way the Flutter client's
@@ -115,8 +117,14 @@ fun openCoolapkLink(
 
         url.startsWith(COOLMARKET_SCHEME, ignoreCase = true) && (path.isEmpty() || path == "/") -> true
 
-        url.startsWith("http") -> {
-            if (openInBrowser) context.openBrowser(url) else navigator.push(Route.Web(url))
+        externalWebUrl(url) != null -> {
+            val webUrl = externalWebUrl(url)!!
+            if (openInBrowser) context.openBrowser(webUrl) else navigator.push(Route.Web(webUrl))
+            true
+        }
+
+        isExternalAppScheme(url) -> {
+            context.openBrowser(url.trim())
             true
         }
 
@@ -160,6 +168,24 @@ internal fun coolapkPath(url: String): String {
     val query = uri.rawQuery
     val path = uri.path.orEmpty()
     return if (query.isNullOrEmpty()) path else "$path?$query"
+}
+
+internal fun externalWebUrl(raw: String): String? {
+    val url = raw.trim()
+    return when {
+        url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true) -> url
+        url.startsWith("//") -> url.substring(2).takeIf { it.isNotEmpty() }?.let { "https://$it" }
+        else -> null
+    }
+}
+
+internal fun isExternalAppScheme(raw: String): Boolean {
+    val url = raw.trim()
+    if (url.startsWith("mailto:", ignoreCase = true) || url.startsWith("tel:", ignoreCase = true)) {
+        return true
+    }
+    val scheme = ExternalAppSchemePrefix.find(url)?.groupValues?.get(1)?.lowercase() ?: return false
+    return scheme !in BlockedExternalSchemes
 }
 
 private fun isCoolapkHost(host: String): Boolean {

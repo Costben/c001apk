@@ -210,7 +210,6 @@ fun FeedCard(
     var loadingEdit by remember(feed.id) { mutableStateOf(false) }
     // Deleting is the one entry of the more-menu that cannot be undone, so it asks first.
     val deleteConfirm = rememberDeleteConfirmation()
-    // [xianyu-open] 交易链接打开前先确认，避免误触直接跳外部应用。
     var pendingTradeLink by remember(feed.id) { mutableStateOf<TradeLink?>(null) }
 
     val like = FeedActions.like(feed)
@@ -311,7 +310,7 @@ fun FeedCard(
         val tradeLink = remember(feed) { feed.tradeLink() }
         if (price != null || tradeLink != null) {
             Spacer(Modifier.height(10.dp))
-            FeedPriceRow(price, tradeLink, onOpenLink = { pendingTradeLink = it })  // [xianyu-open]
+            FeedPriceRow(price, tradeLink, onOpenLink = { pendingTradeLink = it })
         }
         // Title and body sizes follow the Flutter feed card: 16sp, title bold.
         if (feed.messageTitle.isNotEmpty()) {
@@ -434,12 +433,14 @@ fun FeedCard(
 
     DeleteConfirmationDialog(deleteConfirm)
 
-    // [xianyu-open] 交易链接确认框：确认后闲鱼优先跳 App，其余用浏览器。
     pendingTradeLink?.let { link ->
+        var showTradeDialog by remember(link) { mutableStateOf(false) }
+        LaunchedEffect(link) { showTradeDialog = true }
+        val dismiss = { showTradeDialog = false }
         @Suppress("OPT_IN_USAGE")
         OverlayAlertDialog(
             buttonColors = appDialogButtonColors(),
-            show = true,
+            show = showTradeDialog,
             title = if (link.isXianyu) "打开闲鱼" else "打开外部链接",
             summary = if (link.isXianyu) {
                 "即将离开 c001apk，打开闲鱼查看该商品。若未安装闲鱼，将用浏览器打开网页版。"
@@ -449,11 +450,11 @@ fun FeedCard(
             confirmText = "打开",
             cancelText = "取消",
             onConfirm = {
-                val target = link
-                pendingTradeLink = null
-                if (target.isXianyu) context.openXianyuLink(target.url) else context.openBrowser(target.url)
+                dismiss()
+                if (link.isXianyu) context.openXianyuLink(link.url) else context.openBrowser(link.url)
             },
-            onCancel = { pendingTradeLink = null },
+            onCancel = dismiss,
+            onDismissFinished = { pendingTradeLink = null },
         )
     }
 }
