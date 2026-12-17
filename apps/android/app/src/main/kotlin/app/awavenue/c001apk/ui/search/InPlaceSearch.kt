@@ -265,6 +265,8 @@ internal fun InPlaceSearchBar(
     var suppressAutoFocus by remember {
         mutableStateOf(state.expanded && (state.submitted != null || covered))
     }
+    // [search-caret-fix-v2] 用户最近触摸搜索栏的时刻（初始很久以前），用于区分自动聚焦与点击。
+    var lastBarTouchAt by remember { mutableStateOf(0L) }
     LaunchedEffect(state.expanded, preview, hasOverlay) {
         when {
             !state.expanded -> suppressAutoFocus = false
@@ -279,12 +281,15 @@ internal fun InPlaceSearchBar(
         Box(
             modifier = modifier
                 .fillMaxWidth()
+                // [search-caret-fix-v2] 用「最近触摸时间」区分自动聚焦与用户点击，两全：
+                // 返回时的自动聚焦（无触摸）被 cancelFocusChange 拦住、不弹键盘；用户点击文字（刚触摸）放行、光标可定位。
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (event.changes.any { it.pressed }) {
                                 suppressAutoFocus = false
+                                lastBarTouchAt = System.currentTimeMillis()
                             }
                         }
                     }
@@ -292,7 +297,8 @@ internal fun InPlaceSearchBar(
                 .focusProperties {
                     canFocus = false
                     onEnter = {
-                        if (suppressAutoFocus) cancelFocusChange()
+                        // 自动聚焦：suppressAutoFocus 为真且非用户刚触摸 -> 拦；用户点击（300ms 内有触摸）-> 放行。
+                        if (suppressAutoFocus && System.currentTimeMillis() - lastBarTouchAt > 300L) cancelFocusChange()
                     }
                 }
                 .focusTarget(),
