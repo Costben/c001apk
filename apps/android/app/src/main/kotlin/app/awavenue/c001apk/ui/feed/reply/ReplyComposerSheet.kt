@@ -17,11 +17,11 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -59,8 +59,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -681,19 +681,8 @@ fun ReplyComposerSheet(
     // its material rim, while the toolbar, the title, the status line and the capsule action are
     // laid out here at the template's measured rhythm. The drag bar stays hidden — the toolbar is
     // the panel's top row, and the sheet keeps its slim strip so the panel remains draggable.
-    val density = LocalDensity.current
-    val keyboard = with(density) { WindowInsets.ime.getBottom(density).toDp() }
-    // The panel runs to the window edge and pads itself clear of the gesture bar; sitting on the
-    // IME, the same gap would read as dead space, so it shrinks to the native keyboard spacing.
-    // The two gaps are blended over the last stretch of the keyboard's travel instead of switched
-    // the moment the IME reaches zero. A switch lands on a frame of its own — the keyboard's inset
-    // has already finished animating by then, so the panel would fall to the bottom and only then
-    // jump taller, reading as a flash instead of a grow. The library's own 60dp foot padding is
-    // switched off for the same reason: it used to snap in on that frame and lift the whole panel.
-    val keyboardGapProgress = (keyboard / ComposerPanel.KeyboardGapRange).coerceIn(0f, 1f)
-    val bottomGap = ComposerPanel.BottomInset +
-        (ComposerPanel.KeyboardBottomInset - ComposerPanel.BottomInset) * keyboardGapProgress
-    val expandProgress by animateFloatAsState(
+    val imeInsets = WindowInsets.ime
+    val expandProgressState = animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
         animationSpec = folmeSpring(damping = 1f, response = 0.35f),
         label = "composerExpand",
@@ -702,7 +691,7 @@ fun ReplyComposerSheet(
     OverlayBottomSheet(
         show = shown,
         showDragHandle = false,
-        insideMargin = DpSize(ComposerPanel.SideInset, bottomGap),
+        insideMargin = DpSize(ComposerPanel.SideInset, 0.dp),
         panelPaddingBottom = 0.dp,
         allowDismiss = !expanded,
         enableNestedScroll = !expanded,
@@ -778,34 +767,22 @@ fun ReplyComposerSheet(
                 }
             }
             Spacer(Modifier.height(ComposerPanel.ToolbarToBodyGap))
-            // The sheet hands the content whatever is left once its toolbar is in, so the field is
-            // capped by that leftover instead of by a guess about the window: with the keyboard up the
-            // panel rides on it, and a field sized from the full window would push the action off the
-            // bottom. Everything below the field shares the same budget.
-            BoxWithConstraints(
-                Modifier
+            // The sheet hands the content whatever is left once its toolbar and bottom gap are in,
+            // so the field is capped by that leftover instead of by a guess about the window: with
+            // the keyboard up the panel rides on it, and a field sized from the full window would
+            // push the action off the bottom. Measured directly in a custom Layout rather than
+            // BoxWithConstraints so per-frame IME height changes only re-measure instead of
+            // recomposing the entire body.
+            val compactHeightPx = remember { IntArray(1) }
+            Layout(
+                modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false),
-            ) {
-                val baseBelowField = (if (images.isNotEmpty()) ComposerPanel.ImagesHeight else 0.dp) +
-                    ComposerPanel.ToolsGap + ComposerPanel.ToolsHeight +
-                    ComposerPanel.ActionGap + ComposerPanel.ActionHeight
-                val subPanelHeight = when (activePanel) {
-                    null -> 0.dp
-                    ComposerSubPanel.Emoji -> ComposerPanel.EmojiHeight
-                    ComposerSubPanel.Topic, ComposerSubPanel.Mention ->
-                        ComposerPanel.PickerHeight.coerceAtMost(
-                            (maxHeight - baseBelowField - ComposerPanel.MinEditorHeight).coerceAtLeast(156.dp),
-                        )
-                }
-                val belowField = baseBelowField + subPanelHeight
-                val editorMax = (maxHeight - belowField).coerceAtLeast(ComposerPanel.MinEditorHeight)
-                val editorMaxPx = with(density) { editorMax.roundToPx() }
-                val compactHeightPx = remember { IntArray(1) }
-                Column(Modifier.fillMaxWidth()) {
-                    // The card interpolates smoothly between its compact wrapped height and full
-                    // available height using `expandProgress`, while its inner editor stays bounded
-                    // below the counter so text lines reveal/collapse without jumping or clipping.
+                content = {
+                    // 0: Editor card — interpolates smoothly between its compact wrapped height and
+                    // full available height using `expandProgressState`, while its inner editor
+                    // stays bounded below the counter so text lines reveal/collapse without jumping
+                    // or clipping.
                     Layout(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -856,7 +833,8 @@ fun ReplyComposerSheet(
                         },
                     ) { measurables, constraints ->
                         val maxW = constraints.maxWidth
-                        val maxH = editorMaxPx.coerceAtMost(constraints.maxHeight)
+                        val maxH = constraints.maxHeight
+                        val expandProgress = expandProgressState.value
                         val counterPlaceable = measurables[1].measure(
                             constraints.copy(minWidth = 0, maxWidth = maxW, minHeight = 0, maxHeight = maxH),
                         )
@@ -887,214 +865,296 @@ fun ReplyComposerSheet(
                             }
                         }
                     }
-                if (images.isNotEmpty()) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        images.forEachIndexed { imageIndex, image ->
-                            Box(Modifier.size(64.dp)) {
-                                AsyncImage(
-                                    model = image.remoteUrl ?: File(image.path),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(64.dp).clip(rememberSquircleShape(10.dp)),
-                                )
-                                if (image.liveVideo != null) {
-                                    Text(
-                                        if (image.livePhotoEnabled) "实况" else "静态",
-                                        modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .padding(4.dp)
-                                            .clip(rememberSquircleShape(4.dp))
-                                            .background(
-                                                if (image.livePhotoEnabled) {
-                                                    COUITheme.colorScheme.primaryContainer
+
+                    // 1: Selected images strip
+                    Box(Modifier.fillMaxWidth()) {
+                        if (images.isNotEmpty()) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 10.dp)
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                images.forEachIndexed { imageIndex, image ->
+                                    Box(Modifier.size(64.dp)) {
+                                        AsyncImage(
+                                            model = image.remoteUrl ?: File(image.path),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(64.dp).clip(rememberSquircleShape(10.dp)),
+                                        )
+                                        if (image.liveVideo != null) {
+                                            Text(
+                                                if (image.livePhotoEnabled) "实况" else "静态",
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .padding(4.dp)
+                                                    .clip(rememberSquircleShape(4.dp))
+                                                    .background(
+                                                        if (image.livePhotoEnabled) {
+                                                            COUITheme.colorScheme.primaryContainer
+                                                        } else {
+                                                            Color.Black.copy(alpha = 0.55f)
+                                                        },
+                                                    )
+                                                    .clickable {
+                                                        images = images.mapIndexed { idx, item ->
+                                                            if (idx == imageIndex) {
+                                                                item.copy(livePhotoEnabled = !item.livePhotoEnabled)
+                                                            } else {
+                                                                item
+                                                            }
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                                                style = COUITheme.textStyles.footnote2,
+                                                color = if (image.livePhotoEnabled) {
+                                                    COUITheme.colorScheme.onPrimaryContainer
                                                 } else {
-                                                    Color.Black.copy(alpha = 0.55f)
+                                                    Color.White
                                                 },
                                             )
-                                            .clickable {
-                                                images = images.mapIndexed { idx, item ->
-                                                    if (idx == imageIndex) {
-                                                        item.copy(livePhotoEnabled = !item.livePhotoEnabled)
-                                                    } else {
-                                                        item
-                                                    }
-                                                }
-                                            }
-                                            .padding(horizontal = 4.dp, vertical = 1.dp),
-                                        style = COUITheme.textStyles.footnote2,
-                                        color = if (image.livePhotoEnabled) {
-                                            COUITheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            Color.White
-                                        },
-                                    )
-                                } else if (image.remoteUrl?.contains("-livepic@", ignoreCase = true) == true) {
-                                    Text(
-                                        "实况",
-                                        modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .padding(4.dp)
-                                            .clip(rememberSquircleShape(4.dp))
-                                            .background(COUITheme.colorScheme.primaryContainer)
-                                            .padding(horizontal = 4.dp, vertical = 1.dp),
-                                        style = COUITheme.textStyles.footnote2,
-                                        color = COUITheme.colorScheme.onPrimaryContainer,
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { images = images.filterIndexed { idx, _ -> idx != imageIndex } },
-                                    modifier = Modifier.align(Alignment.TopEnd).size(20.dp),
-                                ) {
-                                    Icon(COUIIcons.Close, contentDescription = "移除", modifier = Modifier.size(14.dp))
+                                        } else if (image.remoteUrl?.contains("-livepic@", ignoreCase = true) == true) {
+                                            Text(
+                                                "实况",
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .padding(4.dp)
+                                                    .clip(rememberSquircleShape(4.dp))
+                                                    .background(COUITheme.colorScheme.primaryContainer)
+                                                    .padding(horizontal = 4.dp, vertical = 1.dp),
+                                                style = COUITheme.textStyles.footnote2,
+                                                color = COUITheme.colorScheme.onPrimaryContainer,
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { images = images.filterIndexed { idx, _ -> idx != imageIndex } },
+                                            modifier = Modifier.align(Alignment.TopEnd).size(20.dp),
+                                        ) {
+                                            Icon(COUIIcons.Close, contentDescription = "移除", modifier = Modifier.size(14.dp))
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                when (activePanel) {
-                    ComposerSubPanel.Emoji -> {
-                        // 212dp lands exactly on a row boundary: a 32dp chip row, a 6dp gap, four 42dp grid
-                        // rows and the closing 6dp, so switching tabs does not resize the sheet and the last
-                        // row is never sliced.
-                        EmojiPanel(
-                            modifier = Modifier.height(212.dp).padding(top = 8.dp),
-                            onPick = { emoji -> input.insert(emoji) },
-                        )
-                    }
-                    ComposerSubPanel.Topic -> {
-                        TopicInlinePanel(
-                            modifier = Modifier.height(subPanelHeight).padding(top = 8.dp),
-                            currentTopicTitle = if (activeTarget.targetType == "tag") activeTarget.title else "",
-                            cachedRecommended = cachedTopics,
-                            onLoadedRecommended = { cachedTopics = it },
-                            onPick = { title, id -> applyTopicSelection(title, id) },
-                            onClear = { clearTopicSelection() },
-                        )
-                    }
-                    ComposerSubPanel.Mention -> {
-                        MentionInlinePanel(
-                            modifier = Modifier.height(subPanelHeight).padding(top = 8.dp),
-                            cachedRecommended = cachedMentionUsers,
-                            onLoadedRecommended = { cachedMentionUsers = it },
-                            onPick = { username -> insertMention(username) },
-                        )
-                    }
-                    null -> Unit
-                }
 
-                Spacer(Modifier.height(ComposerPanel.ToolsGap))
-                // One row for the field's tools: topic, pictures, emoji and @ on the start side,
-                // the visibility toggle on the end side, where the template puts its non-primary controls.
-                Row(
-                    Modifier.fillMaxWidth().height(ComposerPanel.ToolsHeight),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (activeTarget.id.isEmpty() && activeTarget.targetType != "apk") {
-                        ToolbarIcon(
-                            icon = AppIcons.Tag,
-                            selected = activePanel == ComposerSubPanel.Topic || activeTarget.targetType == "tag",
-                            contentDescription = "选择话题",
-                        ) {
-                            togglePanel(ComposerSubPanel.Topic)
-                        }
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    ToolbarIcon(
-                        icon = COUIIcons.Photos,
-                        selected = false,
-                        contentDescription = "添加图片",
-                    ) { pickImages() }
-                    Spacer(Modifier.width(8.dp))
-                    ToolbarIcon(
-                        icon = AppIcons.EmojiEmotions,
-                        selected = activePanel == ComposerSubPanel.Emoji,
-                        contentDescription = "表情",
-                    ) {
-                        togglePanel(ComposerSubPanel.Emoji)
-                    }
-                    if (activeTarget.id.isEmpty()) {
-                        Spacer(Modifier.width(8.dp))
-                        ToolbarIcon(
-                            icon = AppIcons.AlternateEmail,
-                            selected = activePanel == ComposerSubPanel.Mention,
-                            contentDescription = "提及用户",
-                        ) {
-                            togglePanel(ComposerSubPanel.Mention)
+                    // 2: Inline sub-panel (emoji / topic / mention)
+                    Box(Modifier.fillMaxWidth()) {
+                        when (activePanel) {
+                            ComposerSubPanel.Emoji -> {
+                                // 212dp lands exactly on a row boundary: a 32dp chip row, a 6dp gap, four 42dp grid
+                                // rows and the closing 6dp, so switching tabs does not resize the sheet and the last
+                                // row is never sliced.
+                                EmojiPanel(
+                                    modifier = Modifier.height(212.dp).padding(top = 8.dp),
+                                    onPick = { emoji -> input.insert(emoji) },
+                                )
+                            }
+                            ComposerSubPanel.Topic -> {
+                                TopicInlinePanel(
+                                    modifier = Modifier.fillMaxSize().padding(top = 8.dp),
+                                    currentTopicTitle = if (activeTarget.targetType == "tag") activeTarget.title else "",
+                                    cachedRecommended = cachedTopics,
+                                    onLoadedRecommended = { cachedTopics = it },
+                                    onPick = { title, id -> applyTopicSelection(title, id) },
+                                    onClear = { clearTopicSelection() },
+                                )
+                            }
+                            ComposerSubPanel.Mention -> {
+                                MentionInlinePanel(
+                                    modifier = Modifier.fillMaxSize().padding(top = 8.dp),
+                                    cachedRecommended = cachedMentionUsers,
+                                    onLoadedRecommended = { cachedMentionUsers = it },
+                                    onPick = { username -> insertMention(username) },
+                                )
+                            }
+                            null -> Unit
                         }
                     }
-                    Spacer(Modifier.weight(1f))
-                    if (activeTarget.id.isEmpty()) {
-                        // 谁可以看: the official publish form's visibility, shown as the current scope so the
-                        // choice is visible without opening the sheet.
+
+                    // 3: Footer (tools row + primary action capsule)
+                    Column(Modifier.fillMaxWidth()) {
+                        Spacer(Modifier.height(ComposerPanel.ToolsGap))
+                        // One row for the field's tools: topic, pictures, emoji and @ on the start side,
+                        // the visibility toggle on the end side, where the template puts its non-primary controls.
                         Row(
-                            Modifier
-                                .clip(rememberCapsuleShape())
-                                .clickable { openVisibility() }
-                                .padding(start = 8.dp, end = 10.dp),
+                            Modifier.fillMaxWidth().height(ComposerPanel.ToolsHeight),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                if (onlySelf) COUIIcons.Lock else COUIIcons.Community,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                                tint = if (onlySelf) {
-                                    COUITheme.colorScheme.onSurface
-                                } else {
-                                    COUITheme.colorScheme.onSurfaceVariantSummary
-                                },
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                if (onlySelf) "仅自己可见" else "所有人可见",
-                                style = COUITheme.textStyles.body2,
-                                color = if (onlySelf) {
-                                    COUITheme.colorScheme.onSurface
-                                } else {
-                                    COUITheme.colorScheme.onSurfaceVariantSummary
-                                },
-                                maxLines = 1,
-                            )
+                            if (activeTarget.id.isEmpty() && activeTarget.targetType != "apk") {
+                                ToolbarIcon(
+                                    icon = AppIcons.Tag,
+                                    selected = activePanel == ComposerSubPanel.Topic || activeTarget.targetType == "tag",
+                                    contentDescription = "选择话题",
+                                ) {
+                                    togglePanel(ComposerSubPanel.Topic)
+                                }
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            ToolbarIcon(
+                                icon = COUIIcons.Photos,
+                                selected = false,
+                                contentDescription = "添加图片",
+                            ) { pickImages() }
+                            Spacer(Modifier.width(8.dp))
+                            ToolbarIcon(
+                                icon = AppIcons.EmojiEmotions,
+                                selected = activePanel == ComposerSubPanel.Emoji,
+                                contentDescription = "表情",
+                            ) {
+                                togglePanel(ComposerSubPanel.Emoji)
+                            }
+                            if (activeTarget.id.isEmpty()) {
+                                Spacer(Modifier.width(8.dp))
+                                ToolbarIcon(
+                                    icon = AppIcons.AlternateEmail,
+                                    selected = activePanel == ComposerSubPanel.Mention,
+                                    contentDescription = "提及用户",
+                                ) {
+                                    togglePanel(ComposerSubPanel.Mention)
+                                }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            if (activeTarget.id.isEmpty()) {
+                                // 谁可以看: the official publish form's visibility, shown as the current scope so the
+                                // choice is visible without opening the sheet.
+                                Row(
+                                    Modifier
+                                        .clip(rememberCapsuleShape())
+                                        .clickable { openVisibility() }
+                                        .padding(start = 8.dp, end = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        if (onlySelf) COUIIcons.Lock else COUIIcons.Community,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = if (onlySelf) {
+                                            COUITheme.colorScheme.onSurface
+                                        } else {
+                                            COUITheme.colorScheme.onSurfaceVariantSummary
+                                        },
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (onlySelf) "仅自己可见" else "所有人可见",
+                                        style = COUITheme.textStyles.body2,
+                                        color = if (onlySelf) {
+                                            COUITheme.colorScheme.onSurface
+                                        } else {
+                                            COUITheme.colorScheme.onSurfaceVariantSummary
+                                        },
+                                        maxLines = 1,
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    Modifier
+                                        .clip(rememberCapsuleShape())
+                                        .clickable { onlySelf = !onlySelf }
+                                        .padding(start = 4.dp, end = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Checkbox(
+                                        state = if (onlySelf) ToggleableState.On else ToggleableState.Off,
+                                        onClick = null,
+                                    )
+                                    Spacer(Modifier.width(2.dp))
+                                    Text(
+                                        "回复并转发",
+                                        style = COUITheme.textStyles.body2,
+                                        color = if (onlySelf) {
+                                            COUITheme.colorScheme.onSurface
+                                        } else {
+                                            COUITheme.colorScheme.onSurfaceVariantSummary
+                                        },
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
                         }
-                    } else {
-                        Row(
-                            Modifier
-                                .clip(rememberCapsuleShape())
-                                .clickable { onlySelf = !onlySelf }
-                                .padding(start = 4.dp, end = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(
-                                state = if (onlySelf) ToggleableState.On else ToggleableState.Off,
-                                onClick = null,
-                            )
-                            Spacer(Modifier.width(2.dp))
-                            Text(
-                                "回复并转发",
-                                style = COUITheme.textStyles.body2,
-                                color = if (onlySelf) {
-                                    COUITheme.colorScheme.onSurface
-                                } else {
-                                    COUITheme.colorScheme.onSurfaceVariantSummary
-                                },
-                                maxLines = 1,
-                            )
-                        }
+                        Spacer(Modifier.height(ComposerPanel.ActionGap))
+                        ActionCapsule(
+                            text = if (isEditing) "保存" else "发布",
+                            enabled = canPublish,
+                            onClick = { scope.launch { publish() } },
+                        )
+                    }
+                },
+            ) { measurables, constraints ->
+                val maxW = constraints.maxWidth
+                val maxH = constraints.maxHeight
+                val loose = constraints.copy(
+                    minWidth = maxW,
+                    maxWidth = maxW,
+                    minHeight = 0,
+                    maxHeight = maxH,
+                )
+                val imagesPlaceable = measurables[1].measure(loose)
+                val footerPlaceable = measurables[3].measure(loose)
+                val baseBelowPx = imagesPlaceable.height + footerPlaceable.height
+                val minEditorPx = ComposerPanel.MinEditorHeight.roundToPx()
+                val subPanelPlaceable = when (activePanel) {
+                    null -> measurables[2].measure(loose.copy(minHeight = 0, maxHeight = 0))
+                    ComposerSubPanel.Emoji -> measurables[2].measure(loose)
+                    ComposerSubPanel.Topic, ComposerSubPanel.Mention -> {
+                        val minPickerPx = 156.dp.roundToPx()
+                        val maxPickerPx = ComposerPanel.PickerHeight.roundToPx()
+                        val pickerH = maxPickerPx
+                            .coerceAtMost((maxH - baseBelowPx - minEditorPx).coerceAtLeast(minPickerPx))
+                            .coerceIn(0, maxH)
+                        measurables[2].measure(loose.copy(minHeight = pickerH, maxHeight = pickerH))
                     }
                 }
-                Spacer(Modifier.height(ComposerPanel.ActionGap))
-                ActionCapsule(
-                    text = if (isEditing) "保存" else "发布",
-                    enabled = canPublish,
-                    onClick = { scope.launch { publish() } },
-                )
+                val belowPx = baseBelowPx + subPanelPlaceable.height
+                val editorMaxPx = (maxH - belowPx).coerceAtLeast(minEditorPx).coerceIn(0, maxH)
+                val editorPlaceable = measurables[0].measure(loose.copy(minHeight = 0, maxHeight = editorMaxPx))
+                val totalH = (
+                    editorPlaceable.height +
+                        imagesPlaceable.height +
+                        subPanelPlaceable.height +
+                        footerPlaceable.height
+                    ).coerceIn(constraints.minHeight, maxH)
+                layout(maxW, totalH) {
+                    var y = 0
+                    editorPlaceable.placeRelative(0, y)
+                    y += editorPlaceable.height
+                    imagesPlaceable.placeRelative(0, y)
+                    y += imagesPlaceable.height
+                    subPanelPlaceable.placeRelative(0, y)
+                    y += subPanelPlaceable.height
+                    footerPlaceable.placeRelative(0, y)
                 }
             }
+            // The panel runs to the window edge and pads itself clear of the gesture bar; sitting
+            // on the IME, the same gap would read as dead space, so it shrinks to the native
+            // keyboard spacing. The two gaps are blended over the last stretch of the keyboard's
+            // travel instead of switched the moment the IME reaches zero — a switch lands on a
+            // frame of its own and reads as a flash. Reading `imeInsets.getBottom(this)` in the
+            // layout phase keeps the transition continuous on every frame without recomposing the
+            // composer sheet. The library's own 60dp foot padding stays off for the same reason.
+            Spacer(
+                Modifier
+                    .fillMaxWidth()
+                    .layout { measurable, constraints ->
+                        val kbPx = imeInsets.getBottom(this)
+                        val rangePx = ComposerPanel.KeyboardGapRange.toPx()
+                        val progress = if (rangePx > 0f) (kbPx / rangePx).coerceIn(0f, 1f) else 1f
+                        val bottomPx = ComposerPanel.BottomInset.toPx()
+                        val keyboardBottomPx = ComposerPanel.KeyboardBottomInset.toPx()
+                        val gapPx = (bottomPx + (keyboardBottomPx - bottomPx) * progress)
+                            .roundToInt()
+                            .coerceIn(0, constraints.maxHeight)
+                        val placeable = measurable.measure(
+                            constraints.copy(minHeight = gapPx, maxHeight = gapPx),
+                        )
+                        layout(placeable.width, placeable.height) {
+                            placeable.place(0, 0)
+                        }
+                    },
+            )
         }
     }
 
@@ -1272,12 +1332,6 @@ private object ComposerPanel {
 
     /** 输入框最小保留两行正文加上底部字数统计栏。 */
     val MinEditorHeight = 76.dp
-
-    /** A 64dp thumbnail row plus its 10dp gap. */
-    val ImagesHeight = 74.dp
-
-    /** The emoji grid's 212dp plus its 8dp gap. */
-    val EmojiHeight = 220.dp
 
     /** Height for inline topic and @ mention pickers inside the sheet, including 8dp top gap. */
     val PickerHeight = 260.dp
