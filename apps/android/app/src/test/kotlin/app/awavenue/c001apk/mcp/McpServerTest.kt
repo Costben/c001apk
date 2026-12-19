@@ -157,7 +157,7 @@ class McpServerTest {
     @Test
     fun validatesPrivateAddressesAndConfigFormatting() {
         assertTrue(privateAddress("10.0.0.1"))
-        assertTrue(privateAddress("192.168.31.165"))
+        assertTrue(privateAddress("192.168.1.10"))
         assertTrue(privateAddress("172.16.0.1"))
         assertTrue(privateAddress("172.31.255.254"))
         assertFalse(privateAddress("172.15.0.1"))
