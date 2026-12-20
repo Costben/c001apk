@@ -55,6 +55,7 @@ sealed interface Route {
     data object Settings : Route
     /** 设置分类页：外观、浏览、关注与屏蔽、交互反馈、应用更新、设备信息、反馈。 */
     data object SettingsAppearance : Route
+    data object SettingsWideScreen : Route
     data object SettingsBrowse : Route
     data object SettingsBottomBar : Route
     data object SettingsContent : Route
@@ -65,6 +66,7 @@ sealed interface Route {
     data object McpSettings : Route
     data object SettingsBackup : Route
     data object SettingsFeedback : Route
+    data object SettingsLabs : Route
     data object Accounts : Route
     data object LocalFollowList : Route
     data object Drafts : Route

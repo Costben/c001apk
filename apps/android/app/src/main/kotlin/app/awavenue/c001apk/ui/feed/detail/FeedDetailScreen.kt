@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -41,6 +43,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,6 +85,11 @@ import app.awavenue.c001apk.ui.feed.voteSelectedIds
 import app.awavenue.c001apk.ui.feed.reply.EditFeedInput
 import app.awavenue.c001apk.ui.feed.reply.ReplyComposerSheet
 import app.awavenue.c001apk.ui.feed.reply.ReplyTarget
+import app.awavenue.c001apk.ui.layout.LocalActiveDivisionGap
+import app.awavenue.c001apk.ui.layout.LocalInDetailPane
+import app.awavenue.c001apk.ui.layout.LocalScreenConfig
+import app.awavenue.c001apk.ui.layout.rememberHorizontalSafePadding
+import app.awavenue.c001apk.ui.layout.shouldSplitDetailScreen
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.LocalReadingSidebar
 import app.awavenue.c001apk.ui.nav.Route
@@ -97,6 +105,7 @@ import io.github.suqi8.coui.kmp.basic.EmptyState
 import io.github.suqi8.coui.kmp.basic.Icon
 import app.awavenue.c001apk.ui.common.TopBarIconButton
 import io.github.suqi8.coui.kmp.basic.InfiniteProgressIndicator
+import io.github.suqi8.coui.kmp.basic.ListDetailViewDefaults
 import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
 import io.github.suqi8.coui.kmp.basic.TabRowDefaults
@@ -137,6 +146,14 @@ fun FeedDetailScreen(id: String, preview: Entity? = null, replyId: String = "") 
     val backdrop = rememberGlassBackdrop()
     val scrollBehavior = rememberPageScrollBehavior("feed-detail")
     val listState = rememberPageListState("feed-detail")
+    val postListState = rememberPageListState("feed-detail-post")
+    val screenConfig = LocalScreenConfig.current
+    val inDetailPane = LocalInDetailPane.current
+    val isSplitLandscape = shouldSplitDetailScreen(
+        isWide = screenConfig.isWide,
+        inDetailPane = inDetailPane,
+        mode = app.settings.wideFeedLayoutMode,
+    )
     BindScrollToTop(listState)
     val scope = rememberCoroutineScope()
 
@@ -162,15 +179,17 @@ fun FeedDetailScreen(id: String, preview: Entity? = null, replyId: String = "") 
             viewModel.refreshError = null
         }
     }
-    LaunchedEffect(viewModel.scrollToAnchor) {
+    LaunchedEffect(viewModel.scrollToAnchor, isSplitLandscape) {
         if (!viewModel.scrollToAnchor) return@LaunchedEffect
-        // The reply header sits right after the body; landing on it keeps the sort tabs in view
-        // with the anchor straight below.
-        val header = if (viewModel.articles.isEmpty()) 1 else viewModel.articles.size + 2
-        snapshotFlow { listState.layoutInfo.totalItemsCount > header + 1 }.first { it }
-        listState.animateScrollToItem(header)
-        // The bar's glass follows the content offset its nested-scroll connection adds up, which a
-        // programmatic jump never feeds; mark it scrolled. Reaching the top again clears it there.
+        if (isSplitLandscape) {
+            listState.animateScrollToItem(0)
+        } else {
+            // The reply header sits right after the body; landing on it keeps the sort tabs in view
+            // with the anchor straight below.
+            val header = if (viewModel.articles.isEmpty()) 1 else viewModel.articles.size + 2
+            snapshotFlow { listState.layoutInfo.totalItemsCount > header + 1 }.first { it }
+            listState.animateScrollToItem(header)
+        }
         scrollBehavior.state.contentOffset = -listState.layoutInfo.viewportSize.height.toFloat()
         viewModel.onAnchorScrolled()
     }
@@ -193,8 +212,11 @@ fun FeedDetailScreen(id: String, preview: Entity? = null, replyId: String = "") 
             }
     }
 
-    val scrolledPastHeader by remember {
-        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 50 }
+    val scrolledPastHeader by remember(isSplitLandscape) {
+        derivedStateOf {
+            val state = if (isSplitLandscape) postListState else listState
+            state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 50
+        }
     }
 
     Scaffold(
@@ -375,9 +397,15 @@ fun FeedDetailScreen(id: String, preview: Entity? = null, replyId: String = "") 
                 },
                 onLongClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    val header = if (viewModel.articles.isEmpty()) 1 else viewModel.articles.size + 2
+                    val targetIndex = if (isSplitLandscape) {
+                        0
+                    } else if (viewModel.articles.isEmpty()) {
+                        1
+                    } else {
+                        viewModel.articles.size + 2
+                    }
                     scope.launch {
-                        listState.animateScrollToItem(header)
+                        listState.animateScrollToItem(targetIndex)
                         val viewportHeight = listState.layoutInfo.viewportSize.height
                         if (viewportHeight > 0) {
                             scrollBehavior.state.contentOffset = -viewportHeight.toFloat()
@@ -417,6 +445,85 @@ fun FeedDetailScreen(id: String, preview: Entity? = null, replyId: String = "") 
                 }
 
                 when {
+                    showFeedList && activeFeed != null && isSplitLandscape -> {
+                        val safePadding = rememberHorizontalSafePadding()
+                        val layoutDirection = LocalLayoutDirection.current
+                        val leftSafePadding = safePadding.calculateLeftPadding(layoutDirection)
+                        val rightSafePadding = safePadding.calculateRightPadding(layoutDirection)
+                        val divisionGap = LocalActiveDivisionGap.current
+                        val dividerSpacer = if (divisionGap != null) {
+                            (divisionGap.second - divisionGap.first).coerceAtLeast(1f).dp
+                        } else {
+                            0.dp
+                        }
+                        Row(Modifier.fillMaxSize()) {
+                            val leftPaneModifier = if (divisionGap != null) {
+                                Modifier.width(divisionGap.first.dp).fillMaxHeight()
+                            } else {
+                                Modifier.weight(0.46f).fillMaxHeight()
+                            }
+                            LazyColumn(
+                                state = postListState,
+                                modifier = leftPaneModifier
+                                    .overScrollVertical()
+                                    .nestedScroll(scrollBehavior.nestedScrollConnection),
+                                contentPadding = PaddingValues(
+                                    start = leftSafePadding,
+                                    top = innerPadding.calculateTopPadding(),
+                                    end = if (divisionGap != null) 0.dp else 6.dp,
+                                    bottom = innerPadding.calculateBottomPadding() + 24.dp,
+                                ),
+                                userScrollEnabled = !isLoadingFeed,
+                            ) {
+                                feedBody(activeFeed, viewModel, showSource)
+                            }
+                            if (dividerSpacer > 0.dp) {
+                                Spacer(Modifier.width(dividerSpacer).fillMaxHeight())
+                            } else {
+                                Box(
+                                    Modifier
+                                        .fillMaxHeight()
+                                        .width(1.dp)
+                                        .background(COUITheme.colorScheme.dividerLine),
+                                )
+                            }
+                            AppPullToRefresh(
+                                isRefreshing = viewModel.isRefreshing,
+                                onRefresh = viewModel::refreshReplies,
+                                contentPadding = innerPadding,
+                                topAppBarScrollBehavior = scrollBehavior,
+                                modifier = Modifier.weight(0.54f).fillMaxHeight(),
+                            ) {
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .overScrollVertical()
+                                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                                    contentPadding = PaddingValues(
+                                        start = if (divisionGap != null) 0.dp else 6.dp,
+                                        top = innerPadding.calculateTopPadding(),
+                                        end = maxOf(rightSafePadding, 8.dp),
+                                        bottom = innerPadding.calculateBottomPadding() + 80.dp,
+                                    ),
+                                    userScrollEnabled = !isLoadingFeed,
+                                ) {
+                                    replySectionItems(
+                                        id = id,
+                                        activeFeed = activeFeed,
+                                        viewModel = viewModel,
+                                        showReplySkeleton = showReplySkeleton,
+                                        replyCrossfading = replyCrossfading,
+                                        replyRevealAlpha = replyRevealAlpha,
+                                        replyShimmerProgress = replyShimmerProgress,
+                                        replyShimmerColors = replyShimmerColors,
+                                        onReplyTarget = { replyTarget = it },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     showFeedList && activeFeed != null -> {
                         // Keep the preview post and loaded full post inside the same LazyColumn slot
                         // so upgrading preview -> detail never tears down or flashes FeedDetailBody / ImageGrid.
@@ -439,153 +546,17 @@ fun FeedDetailScreen(id: String, preview: Entity? = null, replyId: String = "") 
                                 userScrollEnabled = !isLoadingFeed,
                             ) {
                                 feedBody(activeFeed, viewModel, showSource)
-                                item(key = "reply-header", contentType = "reply-header") {
-                                    ReplyHeader(viewModel, previewFeed = activeFeed)
-                                }
-                                if (showReplySkeleton) {
-                                    if (replyShimmerProgress != null && replyShimmerColors != null) {
-                                        itemsIndexed(
-                                            DetailReplySkeletonSpecs,
-                                            key = { index, _ -> "reply-skeleton-$index" },
-                                            contentType = { _, _ -> "reply-skeleton" },
-                                        ) { _, spec ->
-                                            ReplySkeletonRow(
-                                                spec = spec,
-                                                shimmerProgress = replyShimmerProgress,
-                                                shimmerColors = replyShimmerColors,
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    when (val replyStatus = viewModel.replyStatus) {
-                                        ListStatus.Loading -> Unit
-                                        ListStatus.Empty -> item(key = "reply-empty", contentType = "reply-state") {
-                                            if (replyCrossfading && replyShimmerProgress != null && replyShimmerColors != null) {
-                                                Box(Modifier.fillMaxWidth()) {
-                                                    ReplyStateBox(
-                                                        modifier = Modifier.graphicsLayer { alpha = replyRevealAlpha.value },
-                                                    ) { Text("暂无内容") }
-                                                    ReplySkeletonFadeOutStack(
-                                                        specs = DetailReplySkeletonSpecs,
-                                                        shimmerProgress = replyShimmerProgress,
-                                                        shimmerColors = replyShimmerColors,
-                                                        alphaProvider = { 1f - replyRevealAlpha.value },
-                                                    )
-                                                }
-                                            } else {
-                                                ReplyStateBox { Text("暂无内容") }
-                                            }
-                                        }
-                                        is ListStatus.Error -> item(contentType = "reply-state") {
-                                            ReplyStateBox(onClick = viewModel::refreshReplies) { Text(replyStatus.message) }
-                                        }
-                                        ListStatus.Content -> {
-                                            itemsIndexed(
-                                                viewModel.replies,
-                                                key = { index, reply ->
-                                                    reply.entityId.takeIf { it.isNotEmpty() }?.let { "r:$it" } ?: "reply-$index"
-                                                },
-                                                contentType = { _, item ->
-                                                    if (item.entityType == "feed") "feed-comment" else "reply"
-                                                },
-                                            ) { index, reply ->
-                                                ReplyRevealCrossfadeContainer(
-                                                    crossfading = replyCrossfading,
-                                                    revealAlpha = { replyRevealAlpha.value },
-                                                    skeletonSpec = DetailReplySkeletonSpecs.getOrNull(index),
-                                                    shimmerProgress = replyShimmerProgress,
-                                                    shimmerColors = replyShimmerColors,
-                                                ) {
-                                                    if (reply.entityType == "feed") {
-                                                        FeedCard(
-                                                            feed = reply,
-                                                            modifier = Modifier.padding(horizontal = CardPadding),
-                                                        )
-                                                    } else {
-                                                        val highlight = remember { Animatable(0f) }
-                                                        if (reply.id == viewModel.highlightReplyId) {
-                                                            LaunchedEffect(Unit) {
-                                                                highlight.snapTo(1f)
-                                                                delay(1200)
-                                                                highlight.animateTo(0f, tween(600))
-                                                                viewModel.onAnchorHighlighted()
-                                                            }
-                                                        }
-                                                        val highlightColor = COUITheme.colorScheme.primary
-                                                        Column(
-                                                            Modifier
-                                                                .fillMaxWidth()
-                                                                .drawBehind {
-                                                                    drawRect(highlightColor.copy(alpha = 0.12f * highlight.value))
-                                                                }
-                                                                .padding(vertical = 5.dp),
-                                                        ) {
-                                                            ReplyCard(
-                                                                reply = reply,
-                                                                onOpenFeed = {
-                                                                    val url = reply.url.ifEmpty { "${Protocol.URL_COOLAPK}/feed/$id" }
-                                                                    navigator.push(Route.Web(url))
-                                                                },
-                                                                isTopReply = reply.id == viewModel.pinnedReplyId,
-                                                                canPin = viewModel.feedUid.isNotEmpty() &&
-                                                                    viewModel.feedUid == app.session.uid,
-                                                                onTogglePin = {
-                                                                    val pinned = viewModel.pinnedReplyId == reply.id
-                                                                    viewModel.onTogglePinReply(reply.id, !pinned)
-                                                                },
-                                                                onBlock = viewModel::onBlockReply,
-                                                                onReply = { replyId, username, _ ->
-                                                                    replyTarget = ReplyTarget(
-                                                                        id = replyId,
-                                                                        type = "reply",
-                                                                        title = username,
-                                                                        feedType = "feed",
-                                                                    )
-                                                                },
-                                                                onDelete = viewModel::onDeleteReply,
-                                                                onLike = { replyId, liked ->
-                                                                    viewModel.onLike(replyId, liked, isFeed = false)
-                                                                },
-                                                                onShowReplies = {
-                                                                    navigator.push(
-                                                                        Route.Reply2Reply(
-                                                                            id = it.id,
-                                                                            replyId = viewModel.id,
-                                                                            originUid = it.uid,
-                                                                            origin = it,
-                                                                        ),
-                                                                    )
-                                                                },
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            if (
-                                                replyCrossfading &&
-                                                viewModel.replies.size < DetailReplySkeletonSpecs.size &&
-                                                replyShimmerProgress != null &&
-                                                replyShimmerColors != null
-                                            ) {
-                                                item(key = "reply-skeleton-tail", contentType = "reply-skeleton") {
-                                                    ReplySkeletonFadeOutStack(
-                                                        specs = DetailReplySkeletonSpecs.drop(viewModel.replies.size),
-                                                        shimmerProgress = replyShimmerProgress,
-                                                        shimmerColors = replyShimmerColors,
-                                                        alphaProvider = { 1f - replyRevealAlpha.value },
-                                                    )
-                                                }
-                                            }
-                                            item(contentType = "footer") {
-                                                // Reaching the footer asks for the next page, as upstream's footer does.
-                                                // The scroll trigger alone misses a list that already ends on screen:
-                                                // it never changes from "near the end", so it never fires again.
-                                                LaunchedEffect(viewModel.replies) { viewModel.loadMoreReplies() }
-                                                ReplyFooter(viewModel.replyFooter, viewModel::retryReplyFooter)
-                                            }
-                                        }
-                                    }
-                                }
+                                replySectionItems(
+                                    id = id,
+                                    activeFeed = activeFeed,
+                                    viewModel = viewModel,
+                                    showReplySkeleton = showReplySkeleton,
+                                    replyCrossfading = replyCrossfading,
+                                    replyRevealAlpha = replyRevealAlpha,
+                                    replyShimmerProgress = replyShimmerProgress,
+                                    replyShimmerColors = replyShimmerColors,
+                                    onReplyTarget = { replyTarget = it },
+                                )
                             }
                         }
                     }
@@ -678,6 +649,167 @@ fun FeedDetailScreen(id: String, preview: Entity? = null, replyId: String = "") 
     }
 
     DeleteConfirmationDialog(deleteConfirm)
+}
+
+private fun LazyListScope.replySectionItems(
+    id: String,
+    activeFeed: Entity,
+    viewModel: FeedDetailViewModel,
+    showReplySkeleton: Boolean,
+    replyCrossfading: Boolean,
+    replyRevealAlpha: Animatable<Float, *>,
+    replyShimmerProgress: androidx.compose.runtime.State<Float>?,
+    replyShimmerColors: Pair<androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.Color>?,
+    onReplyTarget: (ReplyTarget) -> Unit,
+) {
+    item(key = "reply-header", contentType = "reply-header") {
+        ReplyHeader(viewModel, previewFeed = activeFeed)
+    }
+    if (showReplySkeleton) {
+        if (replyShimmerProgress != null && replyShimmerColors != null) {
+            itemsIndexed(
+                DetailReplySkeletonSpecs,
+                key = { index, _ -> "reply-skeleton-$index" },
+                contentType = { _, _ -> "reply-skeleton" },
+            ) { _, spec ->
+                ReplySkeletonRow(
+                    spec = spec,
+                    shimmerProgress = replyShimmerProgress,
+                    shimmerColors = replyShimmerColors,
+                )
+            }
+        }
+        return
+    }
+    when (val replyStatus = viewModel.replyStatus) {
+        ListStatus.Loading -> Unit
+        ListStatus.Empty -> item(key = "reply-empty", contentType = "reply-state") {
+            if (replyCrossfading && replyShimmerProgress != null && replyShimmerColors != null) {
+                Box(Modifier.fillMaxWidth()) {
+                    ReplyStateBox(
+                        modifier = Modifier.graphicsLayer { alpha = replyRevealAlpha.value },
+                    ) { Text("暂无内容") }
+                    ReplySkeletonFadeOutStack(
+                        specs = DetailReplySkeletonSpecs,
+                        shimmerProgress = replyShimmerProgress,
+                        shimmerColors = replyShimmerColors,
+                        alphaProvider = { 1f - replyRevealAlpha.value },
+                    )
+                }
+            } else {
+                ReplyStateBox { Text("暂无内容") }
+            }
+        }
+        is ListStatus.Error -> item(contentType = "reply-state") {
+            ReplyStateBox(onClick = viewModel::refreshReplies) { Text(replyStatus.message) }
+        }
+        ListStatus.Content -> {
+            itemsIndexed(
+                viewModel.replies,
+                key = { index, reply ->
+                    reply.entityId.takeIf { it.isNotEmpty() }?.let { "r:$it" } ?: "reply-$index"
+                },
+                contentType = { _, item ->
+                    if (item.entityType == "feed") "feed-comment" else "reply"
+                },
+            ) { index, reply ->
+                val app = LocalApp.current
+                val navigator = LocalNavigator.current
+                ReplyRevealCrossfadeContainer(
+                    crossfading = replyCrossfading,
+                    revealAlpha = { replyRevealAlpha.value },
+                    skeletonSpec = DetailReplySkeletonSpecs.getOrNull(index),
+                    shimmerProgress = replyShimmerProgress,
+                    shimmerColors = replyShimmerColors,
+                ) {
+                    if (reply.entityType == "feed") {
+                        FeedCard(
+                            feed = reply,
+                            modifier = Modifier.padding(horizontal = CardPadding),
+                        )
+                    } else {
+                        val highlight = remember { Animatable(0f) }
+                        if (reply.id == viewModel.highlightReplyId) {
+                            LaunchedEffect(Unit) {
+                                highlight.snapTo(1f)
+                                delay(1200)
+                                highlight.animateTo(0f, tween(600))
+                                viewModel.onAnchorHighlighted()
+                            }
+                        }
+                        val highlightColor = COUITheme.colorScheme.primary
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .drawBehind {
+                                    drawRect(highlightColor.copy(alpha = 0.12f * highlight.value))
+                                }
+                                .padding(vertical = 5.dp),
+                        ) {
+                            ReplyCard(
+                                reply = reply,
+                                onOpenFeed = {
+                                    val url = reply.url.ifEmpty { "${Protocol.URL_COOLAPK}/feed/$id" }
+                                    navigator.push(Route.Web(url))
+                                },
+                                isTopReply = reply.id == viewModel.pinnedReplyId,
+                                canPin = viewModel.feedUid.isNotEmpty() &&
+                                    viewModel.feedUid == app.session.uid,
+                                onTogglePin = {
+                                    val pinned = viewModel.pinnedReplyId == reply.id
+                                    viewModel.onTogglePinReply(reply.id, !pinned)
+                                },
+                                onBlock = viewModel::onBlockReply,
+                                onReply = { replyId, username, _ ->
+                                    onReplyTarget(
+                                        ReplyTarget(
+                                            id = replyId,
+                                            type = "reply",
+                                            title = username,
+                                            feedType = "feed",
+                                        ),
+                                    )
+                                },
+                                onDelete = viewModel::onDeleteReply,
+                                onLike = { replyId, liked ->
+                                    viewModel.onLike(replyId, liked, isFeed = false)
+                                },
+                                onShowReplies = {
+                                    navigator.push(
+                                        Route.Reply2Reply(
+                                            id = it.id,
+                                            replyId = viewModel.id,
+                                            originUid = it.uid,
+                                            origin = it,
+                                        ),
+                                    )
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            if (
+                replyCrossfading &&
+                viewModel.replies.size < DetailReplySkeletonSpecs.size &&
+                replyShimmerProgress != null &&
+                replyShimmerColors != null
+            ) {
+                item(key = "reply-skeleton-tail", contentType = "reply-skeleton") {
+                    ReplySkeletonFadeOutStack(
+                        specs = DetailReplySkeletonSpecs.drop(viewModel.replies.size),
+                        shimmerProgress = replyShimmerProgress,
+                        shimmerColors = replyShimmerColors,
+                        alphaProvider = { 1f - replyRevealAlpha.value },
+                    )
+                }
+            }
+            item(contentType = "footer") {
+                LaunchedEffect(viewModel.replies) { viewModel.loadMoreReplies() }
+                ReplyFooter(viewModel.replyFooter, viewModel::retryReplyFooter)
+            }
+        }
+    }
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.feedBody(

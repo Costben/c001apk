@@ -16,6 +16,15 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import app.awavenue.c001apk.data.stores.StoreSource
 import app.awavenue.c001apk.ui.home.HomeTab
+import app.awavenue.c001apk.ui.layout.DefaultPinchZoomSensitivity
+import app.awavenue.c001apk.ui.layout.DefaultWideFeedColumns
+import app.awavenue.c001apk.ui.layout.MaxPinchZoomSensitivity
+import app.awavenue.c001apk.ui.layout.MaxWideFeedColumns
+import app.awavenue.c001apk.ui.layout.MinPinchZoomSensitivity
+import app.awavenue.c001apk.ui.layout.MinWideFeedColumns
+import app.awavenue.c001apk.ui.layout.PinchReflowStyle
+import app.awavenue.c001apk.ui.layout.PinchStepMode
+import app.awavenue.c001apk.ui.layout.WideFeedLayoutMode
 import app.awavenue.c001apk.ui.main.DEFAULT_BOTTOM_BAR_ITEM_NAMES
 import app.awavenue.c001apk.ui.main.BottomBarEntry
 import app.awavenue.c001apk.ui.main.normalizeBottomBarItems
@@ -178,6 +187,75 @@ class AppSettings(context: Context) {
         private set
 
     var singleRowHomeTopBar by mutableStateOf(prefs.getBoolean(KEY_SINGLE_ROW_HOME_TOP_BAR, false))
+        private set
+
+    /** 宽屏布局总开关：开启后允许横屏与宽屏排版（双栏 / 瀑布流）。 */
+    var allowLandscape by mutableStateOf(prefs.getBoolean(KEY_ALLOW_LANDSCAPE, true))
+        private set
+
+    /** 折叠屏模式：开启后外屏保持竖屏并禁用宽屏排版；展开后恢复横屏与独立折叠屏列数。 */
+    var foldableMode by mutableStateOf(prefs.getBoolean(KEY_FOLDABLE_MODE, false))
+        private set
+
+    /** 宽屏下首页与关注页的布局模式（瀑布流 / 双栏）。 */
+    var wideFeedLayoutMode by mutableStateOf(
+        WideFeedLayoutMode.fromKey(prefs.getString(KEY_WIDE_FEED_LAYOUT_MODE, null)),
+    )
+        private set
+
+    /** 宽屏瀑布流信息流列数（1~4）。 */
+    var landscapeFeedColumns by mutableIntStateOf(
+        prefs.getInt(KEY_LANDSCAPE_FEED_COLUMNS, DefaultWideFeedColumns)
+            .coerceIn(MinWideFeedColumns, MaxWideFeedColumns),
+    )
+        private set
+
+    /** 宽屏瀑布流关注页列数（1~4）。 */
+    var landscapeFollowColumns by mutableIntStateOf(
+        prefs.getInt(KEY_LANDSCAPE_FOLLOW_COLUMNS, DefaultWideFeedColumns)
+            .coerceIn(MinWideFeedColumns, MaxWideFeedColumns),
+    )
+        private set
+
+    /** 折叠屏展开态信息流列数（1~4）。 */
+    var foldableFeedColumns by mutableIntStateOf(
+        prefs.getInt(KEY_FOLDABLE_FEED_COLUMNS, DefaultWideFeedColumns)
+            .coerceIn(MinWideFeedColumns, MaxWideFeedColumns),
+    )
+        private set
+
+    /** 折叠屏展开态关注页列数（1~4）。 */
+    var foldableFollowColumns by mutableIntStateOf(
+        prefs.getInt(KEY_FOLDABLE_FOLLOW_COLUMNS, DefaultWideFeedColumns)
+            .coerceIn(MinWideFeedColumns, MaxWideFeedColumns),
+    )
+        private set
+
+    /** 宽屏瀑布流双指缩放切换列数总开关。 */
+    var pinchZoomEnabled by mutableStateOf(prefs.getBoolean(KEY_PINCH_ZOOM_ENABLED, true))
+        private set
+
+    /** 双指缩放切列时是否保留卡片位移动画。 */
+    var pinchCardReflowEnabled by mutableStateOf(prefs.getBoolean(KEY_PINCH_CARD_REFLOW_ENABLED, true))
+        private set
+
+    /** 双指缩放切列步进模式：单次切换 / 连续切换。 */
+    var pinchStepMode by mutableStateOf(
+        PinchStepMode.fromCode(prefs.getInt(KEY_PINCH_STEP_MODE, PinchStepMode.OneByOne.code)),
+    )
+        private set
+
+    /** 双指缩放灵敏度（20~150%）。 */
+    var pinchZoomSensitivity by mutableIntStateOf(
+        prefs.getInt(KEY_PINCH_ZOOM_SENSITIVITY, DefaultPinchZoomSensitivity)
+            .coerceIn(MinPinchZoomSensitivity, MaxPinchZoomSensitivity),
+    )
+        private set
+
+    /** 双指缩放动效风格（默认 ColorOS 17 相册原生版，可在实验室切换）。 */
+    var pinchReflowStyle by mutableStateOf(
+        PinchReflowStyle.fromCode(prefs.getInt(KEY_PINCH_REFLOW_STYLE, PinchReflowStyle.ColorOsGallery.code)),
+    )
         private set
 
     var hapticFeedback by mutableStateOf(prefs.getBoolean(KEY_HAPTIC_FEEDBACK, true))
@@ -367,6 +445,57 @@ class AppSettings(context: Context) {
     fun updateSingleRowHomeTopBar(value: Boolean) =
         put { putBoolean(KEY_SINGLE_ROW_HOME_TOP_BAR, value) }.also { singleRowHomeTopBar = value }
 
+    fun updateAllowLandscape(value: Boolean) =
+        put { putBoolean(KEY_ALLOW_LANDSCAPE, value) }.also { allowLandscape = value }
+
+    fun updateFoldableMode(value: Boolean) =
+        put { putBoolean(KEY_FOLDABLE_MODE, value) }.also { foldableMode = value }
+
+    fun updateWideFeedLayoutMode(value: WideFeedLayoutMode) =
+        put { putString(KEY_WIDE_FEED_LAYOUT_MODE, value.key) }.also { wideFeedLayoutMode = value }
+
+    fun updateLandscapeFeedColumns(value: Int) {
+        val resolved = value.coerceIn(MinWideFeedColumns, MaxWideFeedColumns)
+        put { putInt(KEY_LANDSCAPE_FEED_COLUMNS, resolved) }
+        landscapeFeedColumns = resolved
+    }
+
+    fun updateLandscapeFollowColumns(value: Int) {
+        val resolved = value.coerceIn(MinWideFeedColumns, MaxWideFeedColumns)
+        put { putInt(KEY_LANDSCAPE_FOLLOW_COLUMNS, resolved) }
+        landscapeFollowColumns = resolved
+    }
+
+    fun updateFoldableFeedColumns(value: Int) {
+        val resolved = value.coerceIn(MinWideFeedColumns, MaxWideFeedColumns)
+        put { putInt(KEY_FOLDABLE_FEED_COLUMNS, resolved) }
+        foldableFeedColumns = resolved
+    }
+
+    fun updateFoldableFollowColumns(value: Int) {
+        val resolved = value.coerceIn(MinWideFeedColumns, MaxWideFeedColumns)
+        put { putInt(KEY_FOLDABLE_FOLLOW_COLUMNS, resolved) }
+        foldableFollowColumns = resolved
+    }
+
+    fun updatePinchZoomEnabled(value: Boolean) =
+        put { putBoolean(KEY_PINCH_ZOOM_ENABLED, value) }.also { pinchZoomEnabled = value }
+
+    fun updatePinchCardReflowEnabled(value: Boolean) =
+        put { putBoolean(KEY_PINCH_CARD_REFLOW_ENABLED, value) }.also { pinchCardReflowEnabled = value }
+
+    fun updatePinchStepMode(value: PinchStepMode) =
+        put { putInt(KEY_PINCH_STEP_MODE, value.code) }.also { pinchStepMode = value }
+
+    fun updatePinchZoomSensitivity(value: Int) {
+        val resolved = value.coerceIn(MinPinchZoomSensitivity, MaxPinchZoomSensitivity)
+        put { putInt(KEY_PINCH_ZOOM_SENSITIVITY, resolved) }
+        pinchZoomSensitivity = resolved
+    }
+
+    fun updatePinchReflowStyle(value: PinchReflowStyle) =
+        put { putInt(KEY_PINCH_REFLOW_STYLE, value.code) }.also { pinchReflowStyle = value }
+
     fun updateHapticFeedback(value: Boolean) =
         put { putBoolean(KEY_HAPTIC_FEEDBACK, value) }.also { hapticFeedback = value }
 
@@ -520,6 +649,23 @@ class AppSettings(context: Context) {
         showHomeChannels = prefs.getBoolean(KEY_SHOW_HOME_CHANNELS, true)
         showHomeTopics = prefs.getBoolean(KEY_SHOW_HOME_TOPICS, true)
         singleRowHomeTopBar = prefs.getBoolean(KEY_SINGLE_ROW_HOME_TOP_BAR, false)
+        allowLandscape = prefs.getBoolean(KEY_ALLOW_LANDSCAPE, true)
+        foldableMode = prefs.getBoolean(KEY_FOLDABLE_MODE, false)
+        wideFeedLayoutMode = WideFeedLayoutMode.fromKey(prefs.getString(KEY_WIDE_FEED_LAYOUT_MODE, null))
+        landscapeFeedColumns = prefs.getInt(KEY_LANDSCAPE_FEED_COLUMNS, DefaultWideFeedColumns)
+            .coerceIn(MinWideFeedColumns, MaxWideFeedColumns)
+        landscapeFollowColumns = prefs.getInt(KEY_LANDSCAPE_FOLLOW_COLUMNS, DefaultWideFeedColumns)
+            .coerceIn(MinWideFeedColumns, MaxWideFeedColumns)
+        foldableFeedColumns = prefs.getInt(KEY_FOLDABLE_FEED_COLUMNS, DefaultWideFeedColumns)
+            .coerceIn(MinWideFeedColumns, MaxWideFeedColumns)
+        foldableFollowColumns = prefs.getInt(KEY_FOLDABLE_FOLLOW_COLUMNS, DefaultWideFeedColumns)
+            .coerceIn(MinWideFeedColumns, MaxWideFeedColumns)
+        pinchZoomEnabled = prefs.getBoolean(KEY_PINCH_ZOOM_ENABLED, true)
+        pinchCardReflowEnabled = prefs.getBoolean(KEY_PINCH_CARD_REFLOW_ENABLED, true)
+        pinchStepMode = PinchStepMode.fromCode(prefs.getInt(KEY_PINCH_STEP_MODE, PinchStepMode.OneByOne.code))
+        pinchZoomSensitivity = prefs.getInt(KEY_PINCH_ZOOM_SENSITIVITY, DefaultPinchZoomSensitivity)
+            .coerceIn(MinPinchZoomSensitivity, MaxPinchZoomSensitivity)
+        pinchReflowStyle = PinchReflowStyle.fromCode(prefs.getInt(KEY_PINCH_REFLOW_STYLE, PinchReflowStyle.ColorOsGallery.code))
         hapticFeedback = prefs.getBoolean(KEY_HAPTIC_FEEDBACK, true)
         customHaptics = prefs.getBoolean(KEY_CUSTOM_HAPTICS, false)
         reverseHapticEffects = prefs.getBoolean(KEY_REVERSE_HAPTIC_EFFECTS, false)
@@ -679,6 +825,18 @@ class AppSettings(context: Context) {
         const val KEY_SHOW_HOME_CHANNELS = "showHomeChannels"
         const val KEY_SHOW_HOME_TOPICS = "showHomeTopics"
         const val KEY_SINGLE_ROW_HOME_TOP_BAR = "singleRowHomeTopBar"
+        const val KEY_ALLOW_LANDSCAPE = "allowLandscape"
+        const val KEY_FOLDABLE_MODE = "foldableMode"
+        const val KEY_WIDE_FEED_LAYOUT_MODE = "wideFeedLayoutMode"
+        const val KEY_LANDSCAPE_FEED_COLUMNS = "landscapeFeedColumns"
+        const val KEY_LANDSCAPE_FOLLOW_COLUMNS = "landscapeFollowColumns"
+        const val KEY_FOLDABLE_FEED_COLUMNS = "foldableFeedColumns"
+        const val KEY_FOLDABLE_FOLLOW_COLUMNS = "foldableFollowColumns"
+        const val KEY_PINCH_ZOOM_ENABLED = "pinchZoomEnabled"
+        const val KEY_PINCH_CARD_REFLOW_ENABLED = "pinchCardReflowEnabled"
+        const val KEY_PINCH_STEP_MODE = "pinchStepMode"
+        const val KEY_PINCH_ZOOM_SENSITIVITY = "pinchZoomSensitivity"
+        const val KEY_PINCH_REFLOW_STYLE = "pinchReflowStyle"
         const val KEY_HAPTIC_FEEDBACK = "hapticFeedback"
         const val KEY_CUSTOM_HAPTICS = "customHaptics"
         const val KEY_REVERSE_HAPTIC_EFFECTS = "reverseHapticEffects"

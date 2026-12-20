@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -83,6 +84,12 @@ internal fun SettingsSemanticIcon(
     PreferenceStartIcon(icon = icon, tint = semanticTint.resolve(isDark))
 }
 
+/** True when a settings category screen is embedded inside the wide-screen right detail pane. */
+internal val LocalSettingsEmbeddedPane = staticCompositionLocalOf { false }
+
+/** Bottom inset propagated from the outer scaffold (e.g. floating bottom bar) to embedded panes. */
+internal val LocalSettingsEmbeddedBottomPadding = staticCompositionLocalOf { 0.dp }
+
 /**
  * A settings page with the shared pinned top bar and remembered scroll position.
  *
@@ -103,6 +110,8 @@ internal fun SettingsSubPage(
     bottomBar: @Composable () -> Unit = {},
     content: LazyListScope.() -> Unit,
 ) {
+    val embedded = LocalSettingsEmbeddedPane.current
+    val effectiveShowBack = showBackButton && !embedded
     val navigator = LocalNavigator.current
     val scrollBehavior = rememberPageScrollBehavior(scrollKey)
     val ownBackdrop = rememberGlassBackdrop()
@@ -129,7 +138,7 @@ internal fun SettingsSubPage(
                     },
                     gradientGlass = true,
                     scrollBehavior = scrollBehavior,
-                    navigationIcon = if (showBackButton) {
+                    navigationIcon = if (effectiveShowBack) {
                         {
                             TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
                                 Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
@@ -157,6 +166,7 @@ internal fun SettingsSubPage(
             val bottomPadding = maxOf(
                 innerPadding.calculateBottomPadding(),
                 outerPadding.calculateBottomPadding(),
+                LocalSettingsEmbeddedBottomPadding.current,
             )
             LazyColumn(
                 state = listState,

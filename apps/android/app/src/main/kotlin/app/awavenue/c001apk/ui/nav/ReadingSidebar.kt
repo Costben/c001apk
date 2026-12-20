@@ -19,6 +19,10 @@ class ReadingSidebar {
     fun toggle() {
         hidden = !hidden
     }
+
+    fun show() {
+        hidden = false
+    }
 }
 
 /**

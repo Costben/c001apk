@@ -8,6 +8,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -49,6 +51,9 @@ import kotlinx.coroutines.launch
 class PageMemory {
     /** The last position of each list on the page, keyed by the list's own identity. */
     val lists = HashMap<Any, Pair<Int, Int>>()
+
+    /** The last position of each staggered grid on the page, keyed like [lists]. */
+    val staggeredGrids = HashMap<Any, Pair<Int, Int>>()
 
     /** The scroll offset of each plain scrolling column, keyed like [lists]. */
     val scrolls = HashMap<Any, Int>()
@@ -92,6 +97,30 @@ fun rememberPageListState(key: Any = Unit): LazyListState {
     LaunchedEffect(state, memory, key) {
         snapshotFlow { state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset }
             .collect { memory.lists[key] = it }
+    }
+    return state
+}
+
+/**
+ * [rememberLazyStaggeredGridState] whose position lives on the entry, matching
+ * [rememberPageListState] so wide-screen waterfall feeds keep their scroll offset across returns.
+ */
+@Composable
+fun rememberPageStaggeredGridState(key: Any = Unit): LazyStaggeredGridState {
+    val state = rememberLazyStaggeredGridState()
+    val memory = LocalPageMemory.current ?: return state
+    val applied = remember { mutableStateOf(false) }
+    SideEffect {
+        if (applied.value) return@SideEffect
+        applied.value = true
+        val (index, offset) = memory.staggeredGrids[key] ?: return@SideEffect
+        if (state.firstVisibleItemIndex != index || state.firstVisibleItemScrollOffset != offset) {
+            state.requestScrollToItem(index, offset)
+        }
+    }
+    LaunchedEffect(state, memory, key) {
+        snapshotFlow { state.firstVisibleItemIndex to state.firstVisibleItemScrollOffset }
+            .collect { memory.staggeredGrids[key] = it }
     }
     return state
 }

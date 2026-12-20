@@ -148,6 +148,60 @@ object AppIcons {
         ).build()
     }
 
+    /** 设置页「宽屏模式」双色调图标：柔透横屏外框 + 实心左侧导航条与分栏线。 */
+    val WideScreen: ImageVector by lazy {
+        val frame = "M5.4,4.2 H18.6 A3.2,3.2 0 0,1 21.8,7.4 V16.6 A3.2,3.2 0 0,1 18.6,19.8 " +
+            "H5.4 A3.2,3.2 0 0,1 2.2,16.6 V7.4 A3.2,3.2 0 0,1 5.4,4.2 Z"
+        val leftPane = "M5.5,6.8 H8.7 A1.3,1.3 0 0,1 10.0,8.1 V15.9 A1.3,1.3 0 0,1 8.7,17.2 " +
+            "H5.5 A1.3,1.3 0 0,1 4.2,15.9 V8.1 A1.3,1.3 0 0,1 5.5,6.8 Z"
+        val rightBars = "M12.6,7.4 H18.5 A0.9,0.9 0 0,1 19.4,8.3 V8.3 A0.9,0.9 0 0,1 18.5,9.2 " +
+            "H12.6 A0.9,0.9 0 0,1 11.7,8.3 V8.3 A0.9,0.9 0 0,1 12.6,7.4 Z " +
+            "M12.6,11.1 H16.8 A0.9,0.9 0 0,1 17.7,12.0 V12.0 A0.9,0.9 0 0,1 16.8,12.9 " +
+            "H12.6 A0.9,0.9 0 0,1 11.7,12.0 V12.0 A0.9,0.9 0 0,1 12.6,11.1 Z"
+        ImageVector.Builder(
+            name = "WideScreen",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).addPath(
+            pathData = addPathNodes(frame + " " + leftPane + " " + rightBars),
+            fill = SolidColor(Color.Black),
+            fillAlpha = 0.38f,
+            pathFillType = PathFillType.EvenOdd,
+        ).addPath(
+            pathData = addPathNodes(leftPane + " " + rightBars),
+            fill = SolidColor(Color.Black),
+        ).build()
+    }
+
+    /** 设置页「实验室」双色调图标：柔透锥形烧瓶 + 实心瓶口环与液面气泡。 */
+    val Labs: ImageVector by lazy {
+        val flask = "M9.0,3.2 H15.0 A0.9,0.9 0 0,1 15.9,4.1 V4.1 A0.9,0.9 0 0,1 15.0,5.0 " +
+            "H14.2 V9.4 L19.4,17.8 C20.1,18.95 19.28,20.5 17.92,20.5 H6.08 " +
+            "C4.72,20.5 3.9,18.95 4.6,17.8 L9.8,9.4 V5.0 H9.0 " +
+            "A0.9,0.9 0 0,1 8.1,4.1 V4.1 A0.9,0.9 0 0,1 9.0,3.2 Z"
+        val liquid = "M7.6,14.2 H16.4 L18.2,17.2 C18.55,17.78 18.14,18.55 17.46,18.55 H6.54 " +
+            "C5.86,18.55 5.45,17.78 5.8,17.2 Z"
+        val rim = "M8.8,3.2 H15.2 A0.9,0.9 0 0,1 16.1,4.1 V4.1 A0.9,0.9 0 0,1 15.2,5.0 " +
+            "H8.8 A0.9,0.9 0 0,1 7.9,4.1 V4.1 A0.9,0.9 0 0,1 8.8,3.2 Z"
+        ImageVector.Builder(
+            name = "Labs",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).addPath(
+            pathData = addPathNodes(flask + " " + liquid),
+            fill = SolidColor(Color.Black),
+            fillAlpha = 0.38f,
+            pathFillType = PathFillType.EvenOdd,
+        ).addPath(
+            pathData = addPathNodes(liquid + " " + rim),
+            fill = SolidColor(Color.Black),
+        ).build()
+    }
+
     /** 6-dot vertical reorder handle for draggable list rows. */
     val DragHandle: ImageVector by lazy {
         ImageVector.Builder(

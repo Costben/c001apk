@@ -157,3 +157,6 @@ val LocalAppBarBounds = staticCompositionLocalOf { AppBarBounds() }
 
 /** The list that hosts the card currently being opened, so a return can scroll it into view. */
 val LocalFeedListState = staticCompositionLocalOf<androidx.compose.foundation.lazy.LazyListState?> { null }
+
+/** The staggered grid hosting the card in wide waterfall mode, so returns align below the bar. */
+val LocalFeedStaggeredGridState = staticCompositionLocalOf<androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState?> { null }

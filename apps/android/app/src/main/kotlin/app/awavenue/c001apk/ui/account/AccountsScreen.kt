@@ -30,6 +30,7 @@ import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.Route
 import app.awavenue.c001apk.ui.nav.rememberPageListState
 import app.awavenue.c001apk.ui.nav.rememberPageScrollBehavior
+import app.awavenue.c001apk.ui.settings.LocalSettingsEmbeddedPane
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.BindScrollToTop
 import io.github.suqi8.coui.kmp.basic.Card
@@ -76,13 +77,18 @@ fun AccountsScreen() {
         edgeToEdge = true,
         topBar = {
             CompositionLocalProvider(LocalBackdrop provides backdrop) {
+                val embedded = LocalSettingsEmbeddedPane.current
                 SmallTopAppBar(
                     title = "账号管理",
                     gradientGlass = true,
                     scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        TopBarIconButton(onClick = { navigator.pop() }) {
-                            Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                    navigationIcon = if (embedded) {
+                        {}
+                    } else {
+                        {
+                            TopBarIconButton(onClick = { navigator.pop() }) {
+                                Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                            }
                         }
                     },
                 )

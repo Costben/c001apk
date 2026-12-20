@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -77,6 +78,9 @@ class ExpandOrigin internal constructor(internal val layer: GraphicsLayer) {
      * pixels needed to bring the row's top below the app bar, so the header is not left hidden.
      */
     internal var listState: LazyListState? = null
+
+    /** The staggered grid this row lives in during wide-screen waterfall mode. */
+    internal var staggeredGridState: LazyStaggeredGridState? = null
 
     /** Identifies the row across compositions, so a rebuilt page can find the one that returned. */
     internal var rowKey: Any? = null
@@ -178,6 +182,7 @@ internal class ExpandOriginVisibility(
     private val stack: List<BackStackEntry>,
     private val leavingEntries: List<BackStackEntry>,
     private val paneEntry: () -> BackStackEntry?,
+    private val isPaneEntry: ((BackStackEntry) -> Boolean)? = null,
 ) {
     private val liveOrigins = HashMap<OriginSlot, ExpandOrigin>()
 
@@ -218,6 +223,7 @@ internal class ExpandOriginVisibility(
             leavingEntries = leavingEntries,
             pane = paneEntry(),
             currentEntry = currentEntry,
+            isPaneEntry = isPaneEntry,
         ) { entry ->
             val activeOrigin = entry.origin
             activeOrigin != null && matches(activeOrigin, origin)
@@ -229,6 +235,7 @@ internal class ExpandOriginVisibility(
             leavingEntries = leavingEntries,
             pane = paneEntry(),
             currentEntry = currentEntry,
+            isPaneEntry = isPaneEntry,
         ) { entry ->
             val activeOrigin = entry.origin
             activeOrigin != null && matches(activeOrigin, origin) && canDrawExitCard(activeOrigin, origin)
@@ -276,11 +283,12 @@ internal inline fun hasActiveOriginMatch(
     leavingEntries: List<BackStackEntry>,
     pane: BackStackEntry?,
     currentEntry: BackStackEntry?,
+    noinline isPaneEntry: ((BackStackEntry) -> Boolean)? = null,
     predicate: (BackStackEntry) -> Boolean,
 ): Boolean {
     for (i in stack.lastIndex downTo 1) {
         val entry = stack[i]
-        if (entry === pane || entry === currentEntry) continue
+        if (entry === pane || entry === currentEntry || isPaneEntry?.invoke(entry) == true) continue
         if (predicate(entry)) return true
     }
     for (i in leavingEntries.lastIndex downTo 0) {

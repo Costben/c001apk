@@ -48,7 +48,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -81,6 +80,7 @@ import app.awavenue.c001apk.ui.home.HomeScreen
 import app.awavenue.c001apk.ui.home.HomeTab
 import app.awavenue.c001apk.ui.history.HistoryScreen
 import app.awavenue.c001apk.ui.follow.FollowScreen
+import app.awavenue.c001apk.ui.layout.LocalScreenConfig
 import app.awavenue.c001apk.ui.message.MessageScreen
 import app.awavenue.c001apk.ui.nav.FFFListType
 import app.awavenue.c001apk.ui.nav.LocalAppBarBounds
@@ -215,12 +215,11 @@ private fun MainContent(
     val fade = remember { Animatable(1f) }
     val switchJob = remember { mutableStateOf<Job?>(null) }
     val navigator = LocalNavigator.current
-    // A wide window shows the detail beside the list, so leaving the list's section closes it:
-    // the feed on the right would otherwise belong to a section the user has already left.
-    val wide = LocalConfiguration.current.screenWidthDp >= 600
+    val wide = LocalScreenConfig.current.isWide
     val switchTo: (Int) -> Unit = { index ->
         if (pagerState.currentPage != index) {
             if (wide && navigator.hasOverlay) navigator.popToMain()
+            bottomEntries.getOrNull(index)?.let { navigator.activeBottomBarEntry = it }
             switchJob.value?.cancel()
             switchJob.value = scope.launch {
                 fade.animateTo(0f, tween(TabFadeOutMillis, easing = LinearEasing))
@@ -242,6 +241,9 @@ private fun MainContent(
     var barHeightPx by remember { mutableIntStateOf(0) }
     val activeEntry = bottomEntries.getOrNull(pagerState.currentPage) ?: BottomBarEntry.Home
     val onHome = activeEntry == BottomBarEntry.Home
+    SideEffect {
+        navigator.activeBottomBarEntry = activeEntry
+    }
 
     // Keep the currently visible entry after reordering, or fall back to Home if removed.
     LaunchedEffect(bottomEntries) {
@@ -345,7 +347,7 @@ private fun MainContent(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .padding(bottom = BottomFloatingNavigationBarDefaults.navigationBarPadding())
+                        .padding(bottom = maxOf(BottomFloatingNavigationBarDefaults.navigationBarPadding(), 14.dp))
                         .onGloballyPositioned { barOrigin = it.positionInRoot() }
                         .onSizeChanged { barHeightPx = it.height }
                         // Sunk out of the window, so it paints nothing over the results and takes

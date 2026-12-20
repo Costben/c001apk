@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.fromHtml
@@ -74,6 +75,8 @@ import app.awavenue.c001apk.ui.common.toImageBitmap
 import app.awavenue.c001apk.ui.common.toast
 import app.awavenue.c001apk.ui.drafts.DraftPreviewRow
 import app.awavenue.c001apk.ui.follow.localFollowLabel
+import app.awavenue.c001apk.ui.layout.LocalScreenConfig
+import app.awavenue.c001apk.ui.layout.rememberHorizontalSafePadding
 import app.awavenue.c001apk.ui.nav.ExpandOrigin
 import app.awavenue.c001apk.ui.nav.FFFListType
 import app.awavenue.c001apk.ui.nav.LocalAppBarBounds
@@ -129,6 +132,11 @@ fun MessageScreen(
     val ownBackdrop = rememberGlassBackdrop()
     val backdrop = contentBackdrop ?: ownBackdrop
     val appBarBounds = LocalAppBarBounds.current
+    val safePadding = rememberHorizontalSafePadding()
+    val layoutDirection = LocalLayoutDirection.current
+    val leftSafe = safePadding.calculateLeftPadding(layoutDirection)
+    val rightSafe = if (navigator.paneEntry != null) 0.dp else safePadding.calculateRightPadding(layoutDirection)
+    val compactLandscape = LocalScreenConfig.current.let { it.isLandscape && it.screenHeight < 500.dp }
 
     val isLogin = app.session.isLogin
     var profile by remember { mutableStateOf<Entity?>(null) }
@@ -188,6 +196,9 @@ fun MessageScreen(
                     MessageHeader(
                         user = profile,
                         isLogin = isLogin,
+                        startSafe = leftSafe,
+                        endSafe = rightSafe,
+                        compact = compactLandscape,
                         onLogin = { navigator.push(Route.Login) },
                     )
                 }
@@ -209,10 +220,10 @@ fun MessageScreen(
                 }
             },
             contentPadding = PaddingValues(
-                start = 10.dp,
-                end = 10.dp,
-                top = innerPadding.calculateTopPadding() + 10.dp,
-                bottom = outerPadding.calculateBottomPadding() + 10.dp,
+                start = 10.dp + leftSafe,
+                end = 10.dp + rightSafe,
+                top = innerPadding.calculateTopPadding() + 8.dp,
+                bottom = outerPadding.calculateBottomPadding() + 14.dp,
             ),
         )
     }
@@ -222,6 +233,9 @@ fun MessageScreen(
 private fun MessageHeader(
     user: Entity?,
     isLogin: Boolean,
+    startSafe: androidx.compose.ui.unit.Dp = 0.dp,
+    endSafe: androidx.compose.ui.unit.Dp = 0.dp,
+    compact: Boolean = false,
     onLogin: () -> Unit,
 ) {
     val app = LocalApp.current
@@ -242,21 +256,40 @@ private fun MessageHeader(
                 fadeHeight = 18.dp,
             )
             .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top))
-            .padding(bottom = 18.dp),
+            .padding(bottom = if (compact) 8.dp else 18.dp),
     ) {
         Row(
-            Modifier.fillMaxWidth().height(56.dp).padding(start = 20.dp, end = 16.dp),
+            Modifier
+                .fillMaxWidth()
+                .height(if (compact) 46.dp else 56.dp)
+                .padding(start = 20.dp + startSafe, end = 16.dp + endSafe),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("我的", modifier = Modifier.weight(1f), style = COUITheme.textStyles.title3)
             TopBarIconButton(onClick = rememberHapticClick { navigator.push(Route.Accounts) }) {
-                Icon(COUIIcons.ContactsCircle, contentDescription = "账号管理")
+                Icon(
+                    COUIIcons.ContactsCircle,
+                    contentDescription = "账号管理",
+                    tint = if (navigator.paneEntry?.route == Route.Accounts) {
+                        COUITheme.colorScheme.primary
+                    } else {
+                        COUITheme.colorScheme.onSurface
+                    },
+                )
             }
             TopBarIconButton(
                 onClick = rememberHapticClick { navigator.push(Route.Settings) },
                 modifier = Modifier.padding(start = 10.dp),
             ) {
-                Icon(COUIIcons.Settings, contentDescription = "设置")
+                Icon(
+                    COUIIcons.Settings,
+                    contentDescription = "设置",
+                    tint = if (navigator.paneEntry?.route == Route.Settings) {
+                        COUITheme.colorScheme.primary
+                    } else {
+                        COUITheme.colorScheme.onSurface
+                    },
+                )
             }
             NotificationBell(Modifier.padding(start = 10.dp))
         }
@@ -265,14 +298,16 @@ private fun MessageHeader(
                 TextButton(text = "点击登录", onClick = rememberHapticClick(onClick = onLogin))
             } else {
                 Row(
-                    Modifier.fillMaxWidth(),
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = startSafe, end = endSafe),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Spacer(Modifier.width(20.dp))
                     NetworkImage(
                         user?.userAvatar?.ifEmpty { app.session.userAvatar } ?: app.session.userAvatar,
                         Modifier
-                            .size(45.dp)
+                            .size(if (compact) 38.dp else 45.dp)
                             .clip(CircleShape)
                             .clickable(
                                 onClick = rememberHapticClick {
@@ -810,7 +845,7 @@ private fun CellCard(
                             values?.getOrNull(index)?.toString().orEmpty(),
                             fontSize = 20.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = COUITheme.colorScheme.onSurfaceVariantSummary,
+                            color = COUITheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -820,6 +855,7 @@ private fun CellCard(
                         fontSize = 12.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 2.dp),
                     )
                 }
             }

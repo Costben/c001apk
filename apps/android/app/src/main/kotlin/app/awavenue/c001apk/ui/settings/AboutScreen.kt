@@ -191,10 +191,10 @@ fun AboutScreen() {
         if (versionTapCount >= 5) {
             versionTapCount = 0
             if (app.settings.fullBackupUnlocked) {
-                context.toast("完整配置备份（含登录凭证）已解锁")
+                context.toast("完整配置备份与实验室已解锁")
             } else {
                 app.settings.updateFullBackupUnlocked(true)
-                context.toast("已解锁完整配置备份（含登录凭证）")
+                context.toast("已开启完整备份与实验室")
             }
         }
     }
@@ -221,14 +221,19 @@ fun AboutScreen() {
         containerColor = AppBarBlurOverlayDefaults.containerColor(),
         topBar = {
             CompositionLocalProvider(LocalBackdrop provides backdrop) {
+                val embedded = LocalSettingsEmbeddedPane.current
                 SmallTopAppBar(
                     title = "关于",
                     showDivider = false,
                     gradientGlass = true,
                     scrollBehavior = scrollBehavior,
-                    navigationIcon = {
-                        TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
-                            Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                    navigationIcon = if (embedded) {
+                        {}
+                    } else {
+                        {
+                            TopBarIconButton(onClick = rememberHapticClick { navigator.pop() }) {
+                                Icon(COUIIcons.ChevronBackward, contentDescription = "返回")
+                            }
                         }
                     },
                 )

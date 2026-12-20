@@ -64,6 +64,7 @@ import app.awavenue.c001apk.ui.feed.reply.ReplyComposerSheet
 import app.awavenue.c001apk.ui.feed.reply.ReplyTarget
 import app.awavenue.c001apk.ui.nav.LocalAppBarBounds
 import app.awavenue.c001apk.ui.nav.LocalFeedListState
+import app.awavenue.c001apk.ui.nav.LocalFeedStaggeredGridState
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.LocalRouteTransition
 import app.awavenue.c001apk.ui.nav.Route
@@ -170,10 +171,12 @@ fun FeedCard(
     val scope = rememberCoroutineScope()
     val origin = rememberExpandOrigin(CardDefaults.CornerRadius, CardDefaults.defaultColors().color)
     val listState = LocalFeedListState.current
+    val staggeredGridState = LocalFeedStaggeredGridState.current
     val appBarBounds = LocalAppBarBounds.current
     val preview = LocalRouteTransition.current?.preview == true
     SideEffect {
         origin.listState = listState
+        origin.staggeredGridState = staggeredGridState
         origin.rowKey = feed.id
     }
     // The page this row lives on is disposed while another one covers it; when it comes back its

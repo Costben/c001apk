@@ -8,9 +8,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.itemsIndexed as staggeredItemsIndexed
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -40,6 +47,19 @@ import app.awavenue.c001apk.ui.feed.FeedListViewModel
 import app.awavenue.c001apk.ui.feed.FooterStatus
 import app.awavenue.c001apk.ui.feed.ListStatus
 import app.awavenue.c001apk.ui.feed.PageLoader
+import app.awavenue.c001apk.ui.layout.LocalActiveDivisionGap
+import app.awavenue.c001apk.ui.layout.LocalInDetailPane
+import app.awavenue.c001apk.ui.layout.LocalScreenConfig
+import app.awavenue.c001apk.ui.layout.PinchColumnsContainer
+import app.awavenue.c001apk.ui.layout.pinchReflowItemScale
+import app.awavenue.c001apk.ui.layout.rememberHorizontalSafePadding
+import app.awavenue.c001apk.ui.layout.rememberPinchReflowPlacementSpec
+import app.awavenue.c001apk.ui.layout.rememberSingleColumnHorizontalPadding
+import app.awavenue.c001apk.ui.layout.resolveEffectiveFeedColumns
+import app.awavenue.c001apk.ui.layout.resolveGridHorizontalSpacing
+import app.awavenue.c001apk.ui.layout.shouldUseWaterfallFeed
+import app.awavenue.c001apk.ui.nav.LocalFeedListState
+import app.awavenue.c001apk.ui.nav.LocalFeedStaggeredGridState
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.Route
 import io.github.suqi8.coui.kmp.basic.BasicComponent
@@ -89,10 +109,37 @@ fun LocalFollowFeed(
     header: (@Composable () -> Unit)? = null,
 ) {
     val app = LocalApp.current
+    val settings = app.settings
     val navigator = LocalNavigator.current
     val context = LocalContext.current
     val label = localFollowLabel()
     val users = app.localFollow.users
+    val screenConfig = LocalScreenConfig.current
+    val inDetailPane = LocalInDetailPane.current
+    val useWaterfall = shouldUseWaterfallFeed(
+        isWide = screenConfig.isWide,
+        mode = settings.wideFeedLayoutMode,
+        inDetailPane = inDetailPane,
+    )
+    val useFoldableColumns = settings.foldableMode && screenConfig.isLargeDisplay
+    val effectiveColumns = if (useWaterfall) {
+        resolveEffectiveFeedColumns(
+            screenConfig = screenConfig,
+            foldableMode = settings.foldableMode,
+            landscapeColumns = settings.landscapeFollowColumns,
+            foldableColumns = settings.foldableFollowColumns,
+        )
+    } else {
+        1
+    }
+    val onColumnsChange: (Int) -> Unit = { next ->
+        if (useFoldableColumns) {
+            settings.updateFoldableFollowColumns(next)
+        } else {
+            settings.updateLandscapeFollowColumns(next)
+        }
+    }
+    val useMultiColumnGrid = useWaterfall && effectiveColumns >= 2
 
     val holder = viewModel(key = "$viewModelKeyPrefix-loader") {
         LocalFollowLoaderHolder(
@@ -104,9 +151,10 @@ fun LocalFollowFeed(
     }
     val viewModel = viewModel(key = viewModelKeyPrefix) { FeedListViewModel(holder.loader, app::contentGate) }
     val listState = rememberLazyListState()
-    BindScrollToTop(listState)
+    val gridState = rememberLazyStaggeredGridState()
+    BindScrollToTop(listState, enabled = !useMultiColumnGrid)
+    BindScrollToTop(gridState, enabled = useMultiColumnGrid)
 
-    // The list is read from the device, so editing it or blocking someone re-reads from the top.
     LaunchedEffect(viewModel) {
         snapshotFlow { app.localFollow.users.map { it.uid } to app.blacklist.userBlacklist }
             .distinctUntilChanged()
@@ -119,26 +167,37 @@ fun LocalFollowFeed(
             viewModel.refreshError = null
         }
     }
-    LaunchedEffect(listState, viewModel) {
+    LaunchedEffect(listState, viewModel, useMultiColumnGrid) {
+        if (useMultiColumnGrid) return@LaunchedEffect
         snapshotFlow {
             val layout = listState.layoutInfo
             val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
             layout.totalItemsCount > 0 && last >= layout.totalItemsCount - 4
         }.distinctUntilChanged().filter { it }.collect { viewModel.loadMore() }
     }
+    LaunchedEffect(gridState, viewModel, useMultiColumnGrid) {
+        if (!useMultiColumnGrid) return@LaunchedEffect
+        snapshotFlow {
+            val layout = gridState.layoutInfo
+            val last = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            layout.totalItemsCount > 0 && last >= layout.totalItemsCount - 6
+        }.distinctUntilChanged().filter { it }.collect { viewModel.loadMore() }
+    }
     if (returnTop != null) {
-        LaunchedEffect(listState, returnTop) {
+        LaunchedEffect(listState, gridState, returnTop, useMultiColumnGrid) {
             returnTop.events.collect {
                 scrollBehavior.state.contentOffset = 0f
                 coroutineScope {
                     launch {
                         animate(scrollBehavior.state.heightOffset, 0f) { value, _ -> scrollBehavior.state.heightOffset = value }
                     }
-                    listState.animateScrollToItem(0)
+                    if (useMultiColumnGrid) gridState.animateScrollToItem(0) else listState.animateScrollToItem(0)
                 }
             }
         }
     }
+
+    val shownItems = viewModel.items.filterNot(FeedActions::isRemoved)
 
     AppPullToRefresh(
         isRefreshing = viewModel.isRefreshing,
@@ -146,71 +205,216 @@ fun LocalFollowFeed(
         contentPadding = contentPadding,
         topAppBarScrollBehavior = scrollBehavior,
     ) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .fillMaxSize()
-                .overScrollVertical()
-                .nestedScroll(scrollBehavior.nestedScrollConnection),
-            contentPadding = contentPadding,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        PinchColumnsContainer(
+            enabled = useWaterfall,
+            columns = effectiveColumns,
+            onColumnsChange = onColumnsChange,
+            scrollableState = if (useMultiColumnGrid) gridState else listState,
+            hudTopOffset = contentPadding.calculateTopPadding() + 12.dp,
+            modifier = Modifier.fillMaxSize(),
         ) {
-            if (header != null) {
-                item(key = "follow-selection-header", contentType = "follow-selection-header") {
-                    header()
-                }
-            }
-            item(contentType = "header") {
-                Card(Modifier.padding(horizontal = 12.dp).padding(top = 6.dp)) {
-                    BasicComponent(
-                        title = "${label}动态",
-                        summary = "读取本机名单中的用户动态，不会同步账号关注",
-                        endActions = { TextButton(text = "管理", onClick = { navigator.push(Route.LocalFollowList) }) },
-                    )
-                    val warning = holder.loader.warning
-                    if (warning != null && viewModel.status == ListStatus.Content) {
-                        BasicComponent(
-                            title = warning,
-                            endActions = { TextButton(text = "重试", onClick = viewModel::retryFooter) },
-                        )
-                    }
-                }
-            }
-            when {
-                users.isEmpty() -> item(contentType = "empty") {
-                    Text(
-                        if (app.session.isLogin) {
-                            "还没有悄悄关注的用户\n在设置中开启后，长按用户主页的关注按钮即可添加"
-                        } else {
-                            "还没有本地关注的用户\n在用户主页点击“本地关注”，即可在这里查看动态"
-                        },
-                        modifier = Modifier.fillMaxWidth().padding(24.dp),
-                        textAlign = TextAlign.Center,
+            if (useMultiColumnGrid) {
+                val divisionGap = LocalActiveDivisionGap.current
+                val layoutDirection = LocalLayoutDirection.current
+                val safePadding = rememberHorizontalSafePadding()
+                val gridSpacing = resolveGridHorizontalSpacing(effectiveColumns, divisionGap)
+                val verticalSpacing = if (effectiveColumns >= 3) 8.dp else 10.dp
+                val placementSpec = rememberPinchReflowPlacementSpec()
+                val gridPadding = remember(contentPadding, safePadding, layoutDirection) {
+                    PaddingValues(
+                        start = safePadding.calculateLeftPadding(layoutDirection) + 12.dp,
+                        top = contentPadding.calculateTopPadding(),
+                        end = safePadding.calculateRightPadding(layoutDirection) + 12.dp,
+                        bottom = contentPadding.calculateBottomPadding(),
                     )
                 }
-
-                else -> when (val status = viewModel.status) {
-                    ListStatus.Loading -> item(contentType = "loading") { Notice { InfiniteProgressIndicator() } }
-                    ListStatus.Empty -> item(contentType = "empty") {
-                        Notice { EmptyState(title = "暂无内容", actionText = "刷新", onActionClick = viewModel::refresh) }
-                    }
-                    is ListStatus.Error -> item(contentType = "error") {
-                        Notice {
-                            EmptyState(
-                                title = "加载失败",
-                                subtitle = status.message,
-                                actionText = "重试",
-                                onActionClick = viewModel::refresh,
-                            )
+                CompositionLocalProvider(
+                    LocalFeedListState provides null,
+                    LocalFeedStaggeredGridState provides gridState,
+                ) {
+                    LazyVerticalStaggeredGrid(
+                        columns = StaggeredGridCells.Fixed(effectiveColumns),
+                        state = gridState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .overScrollVertical()
+                            .nestedScroll(scrollBehavior.nestedScrollConnection),
+                        contentPadding = gridPadding,
+                        horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                        verticalItemSpacing = verticalSpacing,
+                    ) {
+                        if (header != null) {
+                            item(
+                                key = "follow-selection-header",
+                                span = StaggeredGridItemSpan.FullLine,
+                                contentType = "follow-selection-header",
+                            ) { header() }
+                        }
+                        item(
+                            key = "catalog-header",
+                            span = StaggeredGridItemSpan.FullLine,
+                            contentType = "header",
+                        ) {
+                            Card(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                                BasicComponent(
+                                    title = "${label}动态",
+                                    summary = "读取本机名单中的用户动态，不会同步账号关注",
+                                    endActions = { TextButton(text = "管理", onClick = { navigator.push(Route.LocalFollowList) }) },
+                                )
+                                val warning = holder.loader.warning
+                                if (warning != null && viewModel.status == ListStatus.Content) {
+                                    BasicComponent(
+                                        title = warning,
+                                        endActions = { TextButton(text = "重试", onClick = viewModel::retryFooter) },
+                                    )
+                                }
+                            }
+                        }
+                        when {
+                            users.isEmpty() -> item(key = "empty", span = StaggeredGridItemSpan.FullLine, contentType = "empty") {
+                                Text(
+                                    if (app.session.isLogin) {
+                                        "还没有悄悄关注的用户\n在设置中开启后，长按用户主页的关注按钮即可添加"
+                                    } else {
+                                        "还没有本地关注的用户\n在用户主页点击“本地关注”，即可在这里查看动态"
+                                    },
+                                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                            else -> when (val status = viewModel.status) {
+                                ListStatus.Loading -> item(key = "state", span = StaggeredGridItemSpan.FullLine, contentType = "loading") {
+                                    Notice { InfiniteProgressIndicator() }
+                                }
+                                ListStatus.Empty -> item(key = "empty", span = StaggeredGridItemSpan.FullLine, contentType = "empty") {
+                                    Notice { EmptyState(title = "暂无内容", actionText = "刷新", onActionClick = viewModel::refresh) }
+                                }
+                                is ListStatus.Error -> item(key = "state", span = StaggeredGridItemSpan.FullLine, contentType = "error") {
+                                    Notice {
+                                        EmptyState(
+                                            title = "加载失败",
+                                            subtitle = status.message,
+                                            actionText = "重试",
+                                            onActionClick = viewModel::refresh,
+                                        )
+                                    }
+                                }
+                                ListStatus.Content -> {
+                                    staggeredItemsIndexed(
+                                        shownItems,
+                                        key = { _, item -> item.id },
+                                        contentType = { _, item -> item.entityType },
+                                    ) { index, item ->
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .animateItem(placementSpec = placementSpec)
+                                                .pinchReflowItemScale(index = index, itemKey = item.id),
+                                        ) {
+                                            EntityItem(item, horizontalPadding = 0.dp)
+                                        }
+                                    }
+                                    item(key = "footer", span = StaggeredGridItemSpan.FullLine, contentType = "footer") {
+                                        Footer(viewModel.footer, viewModel::retryFooter, viewModel::continueFiltered)
+                                    }
+                                }
+                            }
                         }
                     }
-                    ListStatus.Content -> {
-                        items(
-                            viewModel.items.filterNot(FeedActions::isRemoved),
-                            key = { it.id },
-                            contentType = { it.entityType },
-                        ) { item -> EntityItem(item) }
-                        item(contentType = "footer") { Footer(viewModel.footer, viewModel::retryFooter, viewModel::continueFiltered) }
+                }
+            } else {
+                val singleColHorizontal = if (useWaterfall) {
+                    rememberSingleColumnHorizontalPadding()
+                } else {
+                    PaddingValues(horizontal = 12.dp)
+                }
+                val layoutDirection = LocalLayoutDirection.current
+                val startPad = singleColHorizontal.calculateLeftPadding(layoutDirection)
+                val endPad = singleColHorizontal.calculateRightPadding(layoutDirection)
+                val placementSpec = rememberPinchReflowPlacementSpec()
+                CompositionLocalProvider(
+                    LocalFeedListState provides listState,
+                    LocalFeedStaggeredGridState provides null,
+                ) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .overScrollVertical()
+                            .nestedScroll(scrollBehavior.nestedScrollConnection),
+                        contentPadding = contentPadding,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (header != null) {
+                            item(key = "follow-selection-header", contentType = "follow-selection-header") {
+                                header()
+                            }
+                        }
+                        item(key = "catalog-header", contentType = "header") {
+                            Card(Modifier.padding(start = startPad, end = endPad, top = 6.dp)) {
+                                BasicComponent(
+                                    title = "${label}动态",
+                                    summary = "读取本机名单中的用户动态，不会同步账号关注",
+                                    endActions = { TextButton(text = "管理", onClick = { navigator.push(Route.LocalFollowList) }) },
+                                )
+                                val warning = holder.loader.warning
+                                if (warning != null && viewModel.status == ListStatus.Content) {
+                                    BasicComponent(
+                                        title = warning,
+                                        endActions = { TextButton(text = "重试", onClick = viewModel::retryFooter) },
+                                    )
+                                }
+                            }
+                        }
+                        when {
+                            users.isEmpty() -> item(key = "empty", contentType = "empty") {
+                                Text(
+                                    if (app.session.isLogin) {
+                                        "还没有悄悄关注的用户\n在设置中开启后，长按用户主页的关注按钮即可添加"
+                                    } else {
+                                        "还没有本地关注的用户\n在用户主页点击“本地关注”，即可在这里查看动态"
+                                    },
+                                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                            else -> when (val status = viewModel.status) {
+                                ListStatus.Loading -> item(key = "state", contentType = "loading") { Notice { InfiniteProgressIndicator() } }
+                                ListStatus.Empty -> item(key = "empty", contentType = "empty") {
+                                    Notice { EmptyState(title = "暂无内容", actionText = "刷新", onActionClick = viewModel::refresh) }
+                                }
+                                is ListStatus.Error -> item(key = "state", contentType = "error") {
+                                    Notice {
+                                        EmptyState(
+                                            title = "加载失败",
+                                            subtitle = status.message,
+                                            actionText = "重试",
+                                            onActionClick = viewModel::refresh,
+                                        )
+                                    }
+                                }
+                                ListStatus.Content -> {
+                                    itemsIndexed(
+                                        shownItems,
+                                        key = { _, item -> item.id },
+                                        contentType = { _, item -> item.entityType },
+                                    ) { index, item ->
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .animateItem(placementSpec = placementSpec)
+                                                .pinchReflowItemScale(index = index, itemKey = item.id)
+                                                .padding(start = startPad, end = endPad),
+                                        ) {
+                                            EntityItem(item, horizontalPadding = 0.dp)
+                                        }
+                                    }
+                                    item(key = "footer", contentType = "footer") {
+                                        Footer(viewModel.footer, viewModel::retryFooter, viewModel::continueFiltered)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

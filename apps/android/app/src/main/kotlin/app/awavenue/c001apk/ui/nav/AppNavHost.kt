@@ -26,12 +26,15 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
@@ -69,7 +72,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
@@ -102,7 +104,16 @@ import app.awavenue.c001apk.ui.image.ImageDismissOverlay
 import app.awavenue.c001apk.ui.image.ImageOrigins
 import app.awavenue.c001apk.ui.image.ImageViewScreen
 import app.awavenue.c001apk.ui.image.LocalImageOrigins
+import app.awavenue.c001apk.ui.layout.LocalActiveDivisionGap
+import app.awavenue.c001apk.ui.layout.LocalInDetailPane
+import app.awavenue.c001apk.ui.layout.LocalScreenConfig
+import app.awavenue.c001apk.ui.layout.ScreenConfig
+import app.awavenue.c001apk.ui.layout.WideLayoutMinWidthDp
+import app.awavenue.c001apk.ui.layout.isFullscreenOnlyRoute
+import app.awavenue.c001apk.ui.layout.resolveDualPane
+import app.awavenue.c001apk.ui.layout.resolveEffectiveWide
 import app.awavenue.c001apk.ui.login.LoginScreen
+import app.awavenue.c001apk.ui.main.BottomBarEntry
 import app.awavenue.c001apk.ui.main.MainScreen
 import app.awavenue.c001apk.ui.notification.NotificationScreen
 import app.awavenue.c001apk.ui.search.SearchResultScreen
@@ -120,14 +131,17 @@ import app.awavenue.c001apk.ui.settings.McpSettingsScreen
 import app.awavenue.c001apk.ui.settings.SettingsDeviceScreen
 import app.awavenue.c001apk.ui.settings.SettingsFeedbackScreen
 import app.awavenue.c001apk.ui.settings.SettingsInteractionScreen
+import app.awavenue.c001apk.ui.settings.SettingsLabsScreen
 import app.awavenue.c001apk.ui.settings.SettingsScreen
 import app.awavenue.c001apk.ui.settings.SettingsUpdateScreen
+import app.awavenue.c001apk.ui.settings.SettingsWideScreen
 import app.awavenue.c001apk.ui.settings.TwilightRulesScreen
 import app.awavenue.c001apk.ui.topic.ProductScreen
 import app.awavenue.c001apk.ui.topic.RelatedTopicsScreen
 import app.awavenue.c001apk.ui.topic.TopicScreen
 import app.awavenue.c001apk.ui.user.UserScreen
 import io.github.suqi8.coui.kmp.basic.AppBarBlurOverlayDefaults
+import io.github.suqi8.coui.kmp.basic.ListDetailViewDefaults
 import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.squircle.SquircleShape
 import io.github.suqi8.coui.kmp.squircle.isSquircleEnabled
@@ -232,24 +246,61 @@ fun AppNavHost(
     // pulled away. Derived so a running gesture does not recompose the host on every event.
     val revealing by remember { derivedStateOf { gestureProgress < 1f } }
     val densityPx = with(density) { 1.dp.toPx() }
-    // Wide windows read a feed beside the list instead of over it. Only the reading pages take the
-    // pane; settings, search, the image viewer and the like still cover the window as a whole.
-    val wide = LocalConfiguration.current.screenWidthDp >= WideLayoutMinWidthDp
-    val currentWide by rememberUpdatedState(wide)
-    val layers = resolveNavLayers(navigator.stack, wide)
-    val imageOverlay = layers.imageOverlay
-    val paneEntry = layers.paneEntry
-    val pageOverlay = layers.pageOverlay
+    val settings = LocalApp.current.settings
+    val mainPaneNav = remember(navigator) { navigator.mainPaneHost() }
     val readingSidebar = remember { ReadingSidebar() }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val windowWidth = maxWidth
+    val windowHeight = maxHeight
+    val isLargeDisplay = minOf(windowWidth, windowHeight) >= WideLayoutMinWidthDp.dp
+    val wide = resolveEffectiveWide(
+        windowWidthDp = windowWidth.value,
+        allowLandscape = settings.allowLandscape,
+        foldableMode = settings.foldableMode,
+        isLargeDisplay = isLargeDisplay,
+    )
+    val isLandscape = windowWidth > windowHeight
+    val screenConfig = remember(windowWidth, windowHeight, isLandscape, wide, isLargeDisplay) {
+        ScreenConfig(
+            screenWidth = windowWidth,
+            screenHeight = windowHeight,
+            isLandscape = isLandscape,
+            isWide = wide,
+            isLargeDisplay = isLargeDisplay,
+        )
+    }
+    val activeEntry = navigator.activeBottomBarEntry
+    val isFeedTab = activeEntry == BottomBarEntry.Home || activeEntry == BottomBarEntry.Follow
+    val isSelfSplitTab = activeEntry == BottomBarEntry.Settings
+    val dualPane = resolveDualPane(
+        isWide = wide,
+        mode = settings.wideFeedLayoutMode,
+        isFeedTab = isFeedTab,
+        isSelfSplitTab = isSelfSplitTab,
+    )
+    val currentDualPane by rememberUpdatedState(dualPane)
+    SideEffect {
+        if (navigator.wide != dualPane) navigator.wide = dualPane
+    }
+    val layers = resolveSplitNavLayers(navigator.stack, dualPane)
+    val imageOverlay = layers.imageOverlay
+    val paneEntries = layers.paneEntries
+    val paneEntry = layers.paneEntries.lastOrNull()
+    val pageOverlay = layers.pageOverlay
+    LaunchedEffect(paneEntry == null) {
+        if (paneEntry == null && readingSidebar.hidden) readingSidebar.show()
+    }
     val paneOpen = paneEntry != null && !readingSidebar.hidden
     val rootHasWork = navigator.stack.size > 1 || navigator.mainBackAvailable
-    val usePredictiveOverlay = predictiveBack && (paneEntry == null || imageOverlay != null)
+    val usePredictiveOverlay = predictiveBack && (pageOverlay != null || imageOverlay != null || paneEntry == null)
     val currentPaneEntry by rememberUpdatedState(paneEntry)
+    val currentPaneEntries by rememberUpdatedState(paneEntries)
     val expandOriginVisibility = remember(navigator, leavingEntries) {
         ExpandOriginVisibility(
             stack = navigator.stack,
             leavingEntries = leavingEntries,
             paneEntry = { currentPaneEntry },
+            isPaneEntry = { entry -> currentPaneEntries.contains(entry) },
         )
     }
 
@@ -388,6 +439,8 @@ fun AppNavHost(
 
     CompositionLocalProvider(
         LocalNavigator provides navigator,
+        LocalScreenConfig provides screenConfig,
+        LocalActiveDivisionGap provides null,
         LocalImageOrigins provides imageOrigins,
         LocalExpandOriginVisibility provides expandOriginVisibility,
         LocalAppBarBounds provides appBarBounds,
@@ -399,18 +452,13 @@ fun AppNavHost(
             deepLinks.collect { url -> openCoolapkLink(context, navigator, url, "", openInBrowser) }
         }
 
-        // A pane is closed by back directly: there is no page to pull across the window, and the
-        // list beside it is already in place. With the predictive gesture switched off, back is the
-        // plain pop it was before the gesture existed — no preview, no travel, just the page gone.
-        BackHandler(enabled = (paneEntry != null && imageOverlay == null) || (!predictiveBack && rootHasWork)) {
+        // Pane entries pop directly with no full-screen swipe overlay; fullscreen overlays keep
+        // predictive back active so they still follow the finger and reveal the split underneath.
+        BackHandler(enabled = (paneEntry != null && pageOverlay == null && imageOverlay == null) || (!predictiveBack && rootHasWork)) {
             handleImmediateBack()
         }
 
-        // At the root with nothing left to do there, stay out of back's way: the system then runs
-        // its own predictive "return to home", and the window shrinks out to the launcher. Taking
-        // the gesture here and backgrounding the task is what made back look like the app simply
-        // vanishing — no preview under the finger, no motion after it.
-        PredictiveBackHandler(enabled = predictiveBack && (paneEntry == null || imageOverlay != null) && rootHasWork) { progress ->
+        PredictiveBackHandler(enabled = usePredictiveOverlay && rootHasWork) { progress ->
             handlePredictiveBack(progress)
         }
 
@@ -455,7 +503,7 @@ fun AppNavHost(
                 },
         ) {
             fun activeOverlayEntry(): BackStackEntry? =
-                resolveNavLayers(navigator.stack, currentWide).pageOverlay
+                resolveSplitNavLayers(navigator.stack, currentDualPane).pageOverlay
             fun activeLeavingSlide(): BackStackEntry? =
                 leavingEntries.lastOrNull { it.popped && !it.shrinksToOrigin() && !it.previewed && !it.fastForwarded }
             fun activeLeavingCardExpand(): BackStackEntry? =
@@ -615,23 +663,40 @@ fun AppNavHost(
                 ) {
                     CompositionLocalProvider(
                         LocalCurrentBackStackEntry provides navigator.stack.firstOrNull(),
+                        LocalNavigator provides mainPaneNav,
                     ) {
                         MainScreen(coveredByOverlay = pageOverlay != null || imageOverlay != null)
                     }
                 }
-                if (paneOpen && paneEntry != null) {
+                if (paneOpen) {
+                    Box(
+                        Modifier
+                            .fillMaxHeight()
+                            .width(1.dp)
+                            .background(COUITheme.colorScheme.dividerLine),
+                    )
                     Box(Modifier.weight(DetailPaneWeight).fillMaxHeight()) {
-                        CompositionLocalProvider(LocalReadingSidebar provides readingSidebar) {
-                            PaneRoute(paneEntry)
+                        AnimatedContent(
+                            targetState = paneEntry,
+                            contentKey = { it },
+                            transitionSpec = {
+                                fadeIn(tween(PaneSwapFadeMillis, easing = LinearEasing)) togetherWith
+                                    fadeOut(tween(PaneSwapFadeMillis, easing = LinearEasing))
+                            },
+                            label = "detailPane",
+                            modifier = Modifier.fillMaxSize(),
+                        ) { activePane ->
+                            if (activePane != null) {
+                                CompositionLocalProvider(
+                                    LocalReadingSidebar provides readingSidebar,
+                                    LocalInDetailPane provides true,
+                                    LocalNavigator provides navigator,
+                                    LocalCurrentBackStackEntry provides activePane,
+                                ) {
+                                    PaneRoute(activePane)
+                                }
+                            }
                         }
-                        // The two panes share one surface colour, so a hairline is what tells the
-                        // reader where the list ends.
-                        Box(
-                            Modifier
-                                .fillMaxHeight()
-                                .width(1.dp)
-                                .background(COUITheme.colorScheme.dividerLine),
-                        )
                     }
                 }
             }
@@ -1190,6 +1255,7 @@ fun AppNavHost(
             ImageDismissOverlay(imageOrigins, rootHost)
         }
     }
+    }
 }
 
 /**
@@ -1256,23 +1322,21 @@ private class PredictiveDragTracker {
  */
 private suspend fun alignCardBelowBar(origin: ExpandOrigin?, barBottom: () -> Float) {
     if (origin == null) return
-    val state = origin.listState ?: return
+    val scrollable: androidx.compose.foundation.gestures.ScrollableState =
+        origin.listState ?: origin.staggeredGridState ?: return
     var moved = 0f
     for (pass in 0 until 4) {
         val target = barBottom()
         if (target > 0f) {
-            // A covered page is composed again only after the pop; its row gets coordinates back
-            // once the list has been laid out, so give it a frame instead of giving up.
             val coordinates = origin.coordinates?.takeIf { it.isAttached }
             if (coordinates == null) {
                 withFrameNanos { }
             } else {
                 val delta = target - coordinates.positionInRoot().y
                 if (delta > 0.5f) {
-                    val consumed = -state.scrollBy(-delta)
+                    val consumed = -scrollable.scrollBy(-delta)
                     if (consumed > 0.5f) {
                         moved += consumed
-                        // One frame for the list to lay out, one for the bar to report its height.
                         withFrameNanos { }
                         withFrameNanos { }
                     } else {
@@ -1284,7 +1348,6 @@ private suspend fun alignCardBelowBar(origin: ExpandOrigin?, barBottom: () -> Fl
             }
         }
     }
-    // A page that is disposed before the card can be read again still shrinks into the new spot.
     if (moved > 0.5f) {
         origin.lastBounds = origin.lastBounds?.let {
             Rect(it.left, it.top + moved, it.right, it.bottom + moved)
@@ -1326,11 +1389,11 @@ private fun PaneRoute(entry: BackStackEntry) = key(entry) {
 /** How long a page takes to slide a full width in or out. */
 private const val RouteSlideMillis = 320
 
+/** How long the right-hand dual pane takes to crossfade between destinations. */
+private const val PaneSwapFadeMillis = 160
+
 /** How far the covered page trails the incoming one, as a fraction of the screen width. */
 private const val RouteParallaxDivisor = 4
-
-/** Width at which a feed reads beside the list instead of over it. */
-private const val WideLayoutMinWidthDp = 600
 
 /**
  * The list's share of a wide window. Weights are relative: 0.72 against the pane's 1 leaves the
@@ -1474,6 +1537,7 @@ private fun RouteHost(route: Route) {
         Route.About -> AboutScreen()
         Route.Settings -> SettingsScreen()
         Route.SettingsAppearance -> SettingsAppearanceScreen()
+        Route.SettingsWideScreen -> SettingsWideScreen()
         Route.SettingsBrowse -> SettingsBrowseScreen()
         Route.SettingsBottomBar -> SettingsBottomBarScreen()
         Route.SettingsContent -> SettingsContentScreen()
@@ -1484,6 +1548,7 @@ private fun RouteHost(route: Route) {
         Route.McpSettings -> McpSettingsScreen()
         Route.SettingsBackup -> SettingsBackupScreen()
         Route.SettingsFeedback -> SettingsFeedbackScreen()
+        Route.SettingsLabs -> SettingsLabsScreen()
         Route.Accounts -> AccountsScreen()
         Route.LocalFollowList -> LocalFollowListScreen()
         Route.Drafts -> DraftsScreen()
@@ -1587,6 +1652,48 @@ internal fun isMainScreenOccluded(
         }
     }
     return true
+}
+
+internal data class SplitNavLayers(
+    val paneEntries: List<BackStackEntry>,
+    val imageOverlay: BackStackEntry?,
+    val pageOverlay: BackStackEntry?,
+)
+
+/**
+ * Resolves dual-pane display slots from [stack]. When [dualPane] is enabled and the stack root is
+ * [Route.Main], all consecutive non-fullscreen entries after the root live in [SplitNavLayers.paneEntries]
+ * and everything starting at the first fullscreen-only route overlays the full window above them.
+ */
+internal fun resolveSplitNavLayers(stack: List<BackStackEntry>, dualPane: Boolean): SplitNavLayers {
+    if (!dualPane || stack.isEmpty() || stack[0].route !is Route.Main) {
+        val top = stack.lastOrNull()
+        val imageOverlay = top?.takeIf { it.route is Route.ImageView }
+        val baseTop = if (imageOverlay != null) stack.getOrNull(stack.lastIndex - 1) else top
+        val pageOverlay = baseTop?.takeIf { it !== stack.firstOrNull() }
+        return SplitNavLayers(paneEntries = emptyList(), imageOverlay = imageOverlay, pageOverlay = pageOverlay)
+    }
+    var cutoff = stack.size
+    for (i in 1 until stack.size) {
+        if (stack[i].route.isFullscreenOnlyRoute()) {
+            cutoff = i
+            break
+        }
+    }
+    val paneEntries = if (cutoff <= 1) emptyList() else stack.subList(1, cutoff).toList()
+    val overlayCount = stack.size - cutoff
+    val top = stack.lastOrNull().takeIf { overlayCount > 0 }
+    val imageOverlay = top?.takeIf { it.route is Route.ImageView }
+    val baseOverlay = when {
+        imageOverlay != null && overlayCount >= 2 -> stack[stack.lastIndex - 1]
+        imageOverlay != null -> null
+        else -> top
+    }
+    return SplitNavLayers(
+        paneEntries = paneEntries,
+        imageOverlay = imageOverlay,
+        pageOverlay = baseOverlay,
+    )
 }
 
 /**

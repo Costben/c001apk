@@ -47,6 +47,7 @@ import app.awavenue.c001apk.ui.LocalApp
 import app.awavenue.c001apk.ui.common.NotificationBell
 import app.awavenue.c001apk.ui.common.ReturnTopController
 import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
+import app.awavenue.c001apk.ui.feed.FeedColumnTarget
 import app.awavenue.c001apk.ui.feed.FeedList
 import app.awavenue.c001apk.ui.feed.FeedListViewModel
 import app.awavenue.c001apk.ui.feed.ListStatus
@@ -414,6 +415,7 @@ private fun FollowStreamContent(
                 // A refresh on this page brings the newest follows to the top; return there
                 // so they are seen, as the 微博 and B 站 timelines do.
                 returnTopOnRefresh = true,
+                columnTarget = FeedColumnTarget.Follow,
             )
             // Keep the category chips reachable if the active follow category is empty or errors.
             if (header != null && (viewModel.status == ListStatus.Empty || viewModel.status is ListStatus.Error)) {
