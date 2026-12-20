@@ -191,10 +191,10 @@ fun AboutScreen() {
         if (versionTapCount >= 5) {
             versionTapCount = 0
             if (app.settings.fullBackupUnlocked) {
-                context.toast("完整配置备份与实验室已解锁")
+                context.toast("实验室已解锁")
             } else {
                 app.settings.updateFullBackupUnlocked(true)
-                context.toast("已开启完整备份与实验室")
+                context.toast("已解锁实验室")
             }
         }
     }

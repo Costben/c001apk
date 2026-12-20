@@ -9,12 +9,11 @@ import io.github.suqi8.coui.kmp.basic.CardListPosition
 import io.github.suqi8.coui.kmp.basic.SmallTitle
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 
-/** 设备标识、协议参数与 MCP 服务。 */
+/** 设备标识与协议参数。 */
 @Composable
 fun SettingsDeviceScreen() {
     val app = LocalApp.current
     val settings = app.settings
-    val mcpService = app.mcpService
     val navigator = LocalNavigator.current
 
     SettingsSubPage(title = "设备信息", scrollKey = "settings-device") {
@@ -30,14 +29,8 @@ fun SettingsDeviceScreen() {
                 ArrowPreference(
                     title = "协议参数",
                     summary = "${settings.deviceParams.brand} ${settings.deviceParams.model}",
-                    cardListPosition = CardListPosition.Middle,
-                    onClick = rememberHapticClick { navigator.push(Route.Params) },
-                )
-                ArrowPreference(
-                    title = "MCP 服务",
-                    summary = if (mcpService.running) "运行中 · ${mcpService.url}" else "供 AI 客户端搜索与只读浏览",
                     cardListPosition = CardListPosition.Tail,
-                    onClick = rememberHapticClick { navigator.push(Route.McpSettings) },
+                    onClick = rememberHapticClick { navigator.push(Route.Params) },
                 )
             }
         }

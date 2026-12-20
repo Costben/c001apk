@@ -29,11 +29,18 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Backup and restore page for exporting/importing preferences (without credentials) and, once
- * unlocked by 5-tapping the version label in About, full backups including account credentials.
+ * Shared export/import controller for preference backups and full backups. Both the backup page
+ * (preferences) and the Labs page (full backups with credentials) drive the same file pickers and
+ * restore confirmation dialog through it.
  */
+internal class ConfigBackupController(
+    val startExport: (BackupKind) -> Unit,
+    val startImport: (BackupKind) -> Unit,
+    val dialogHost: @Composable () -> Unit,
+)
+
 @Composable
-fun SettingsBackupScreen() {
+internal fun rememberConfigBackupController(): ConfigBackupController {
     val app = LocalApp.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -99,6 +106,42 @@ fun SettingsBackupScreen() {
         importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
     }
 
+    val dialogHost: @Composable () -> Unit = {
+        pendingPreview?.let { preview ->
+            BackupRestoreConfirmDialog(
+                preview = preview,
+                onConfirm = {
+                    pendingPreview = null
+                    runCatching { app.configBackup.applyBackup(preview) }
+                        .onSuccess { result ->
+                            val msg = if (result.kind == BackupKind.Full) {
+                                "已恢复完整配置（${result.accountCount} 个账号）"
+                            } else {
+                                "已恢复配置与本地数据"
+                            }
+                            context.toast(msg)
+                        }
+                        .onFailure { err ->
+                            context.toast(err.message ?: "导入配置失败")
+                        }
+                },
+                onCancel = { pendingPreview = null },
+            )
+        }
+    }
+
+    return ConfigBackupController(
+        startExport = { kind -> startExport(kind) },
+        startImport = { kind -> startImport(kind) },
+        dialogHost = dialogHost,
+    )
+}
+
+/** Backup and restore page for exporting/importing preferences without account credentials. */
+@Composable
+fun SettingsBackupScreen() {
+    val backup = rememberConfigBackupController()
+
     SettingsSubPage(
         title = "备份与恢复",
         scrollKey = "settings-backup",
@@ -110,58 +153,19 @@ fun SettingsBackupScreen() {
                     title = "导出配置",
                     summary = "导出设置、过滤规则与本地记录，不含登录凭证",
                     cardListPosition = CardListPosition.Head,
-                    onClick = rememberHapticClick { startExport(BackupKind.Preferences) },
+                    onClick = rememberHapticClick { backup.startExport(BackupKind.Preferences) },
                 )
                 ArrowPreference(
                     title = "导入配置",
                     summary = "从配置备份恢复设置、过滤规则与本地记录",
                     cardListPosition = CardListPosition.Tail,
-                    onClick = rememberHapticClick { startImport(BackupKind.Preferences) },
+                    onClick = rememberHapticClick { backup.startImport(BackupKind.Preferences) },
                 )
-            }
-        }
-        if (app.settings.fullBackupUnlocked) {
-            item {
-                SmallTitle("完整配置（含登录凭证）")
-                SettingsGroupCard {
-                    ArrowPreference(
-                        title = "导出完整配置",
-                        summary = "包含设置、设备参数与账号登录凭证",
-                        cardListPosition = CardListPosition.Head,
-                        onClick = rememberHapticClick { startExport(BackupKind.Full) },
-                    )
-                    ArrowPreference(
-                        title = "导入完整配置",
-                        summary = "从完整配置恢复设置、设备参数与账号登录凭证",
-                        cardListPosition = CardListPosition.Tail,
-                        onClick = rememberHapticClick { startImport(BackupKind.Full) },
-                    )
-                }
             }
         }
     }
 
-    pendingPreview?.let { preview ->
-        BackupRestoreConfirmDialog(
-            preview = preview,
-            onConfirm = {
-                pendingPreview = null
-                runCatching { app.configBackup.applyBackup(preview) }
-                    .onSuccess { result ->
-                        val msg = if (result.kind == BackupKind.Full) {
-                            "已恢复完整配置（${result.accountCount} 个账号）"
-                        } else {
-                            "已恢复配置与本地数据"
-                        }
-                        context.toast(msg)
-                    }
-                    .onFailure { err ->
-                        context.toast(err.message ?: "导入配置失败")
-                    }
-            },
-            onCancel = { pendingPreview = null },
-        )
-    }
+    backup.dialogHost()
 }
 
 @OptIn(ExperimentalCOUIApi::class)
