@@ -170,7 +170,7 @@ fun ApkHistoryScreen(route: Route.ApkHistory) {
         }
     }
 
-    LaunchedEffect(route.packageName, refreshNonce, app.settings.enabledStoreSources, githubSource) {
+    LaunchedEffect(route.packageName, refreshNonce, app.settings.enabledStoreSources, app.settings.coolapkUpdateSource, githubSource) {
         loading = true
         githubError = null
         try {
@@ -314,10 +314,14 @@ fun ApkHistoryScreen(route: Route.ApkHistory) {
         }
     }
 
-    val groups = remember(coolapkOffer, storeVersions, githubReleases, abis) {
+    val enabledStoreIds = app.settings.enabledStoreSources
+    val visibleStoreVersions = remember(storeVersions, enabledStoreIds) {
+        storeVersions.filter { it.source.id in enabledStoreIds }
+    }
+    val groups = remember(coolapkOffer, visibleStoreVersions, githubReleases, abis) {
         mergeHistoricalVersions(
             coolapkOffer = coolapkOffer,
-            storeVersions = storeVersions,
+            storeVersions = visibleStoreVersions,
             githubReleases = githubReleases,
             deviceAbis = abis,
         )
@@ -529,7 +533,7 @@ fun ApkHistoryScreen(route: Route.ApkHistory) {
                                     githubError?.let { add("GitHub：$it") }
                                     failedSources.entries.forEach { add("${it.key.label}：${it.value}") }
                                 }.joinToString("\n").ifBlank {
-                                    "当前启用的历史仓库（豌豆荚 / F-Droid / IzzyOnDroid）" +
+                                    "当前启用的应用商店（豌豆荚 / F-Droid / IzzyOnDroid 等）" +
                                         (githubSource?.let { "及 GitHub (${it.repo})" } ?: "") +
                                         "未收录该应用，或可点击右上角调整下载源后重试"
                                 }

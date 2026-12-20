@@ -619,4 +619,220 @@ class StoreProtocolsTest {
         val noApkTarget = groups[2].offers.single().target as HistoricalSourceTarget.GitHub
         assertEquals(null, noApkTarget.asset)
     }
+
+    @Test
+    fun wandoujiaLookupFallsBackToNewestHistoryVersion() {
+        val client = WandoujiaStoreClient(OkHttpClient())
+        val body = """
+            {
+              "state": {"code": 2000000, "msg": "Ok"},
+              "data": {
+                "appId": 596157,
+                "packageName": "com.tencent.mm",
+                "appName": "微信",
+                "icon": "https://img.example/mm.png",
+                "nextOffset": 20,
+                "previousVersions": [
+                  {
+                    "versionId": 3240,
+                    "versionName": "8.0.81",
+                    "versionCode": 3240,
+                    "size": 260000,
+                    "updateTime": 1730000000,
+                    "downloadUrl": "https://dl.wandoujia.com/mm3240.apk?size=266240000&md5=abc"
+                  },
+                  {
+                    "versionId": 3220,
+                    "versionName": "8.0.80",
+                    "versionCode": 3220,
+                    "size": 255000,
+                    "updateTime": 1720000000,
+                    "downloadUrl": "https://dl.wandoujia.com/mm3220.apk"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val page = client.parseHistoryResponse(body, fallbackAppId = 0L, fallbackPackageName = "com.tencent.mm")
+        val update = client.latestHistoryUpdate(page, "com.tencent.mm")
+        assertNotNull(update)
+        update!!
+        assertEquals("com.tencent.mm", update.packageName)
+        assertEquals("微信", update.displayName)
+        assertEquals("8.0.81", update.versionName)
+        assertEquals(3240L, update.versionCode)
+        assertEquals(266240000L, update.sizeBytes)
+        assertEquals(596157L, update.appId)
+        assertEquals("https://dl.wandoujia.com/mm3240.apk?size=266240000&md5=abc", update.downloadUrl)
+        assertEquals("1", update.metadata["historical"])
+
+        val resolved = kotlinx.coroutines.runBlocking {
+            client.resolveDownload(update, StorePackage("com.tencent.mm", 3200L, "8.0.79"))
+        }
+        assertTrue(resolved.url.startsWith("https://dl.wandoujia.com/mm3240.apk?size=266240000&md5=abc&seq="))
+        assertEquals("abc", resolved.expectedDigest)
+    }
+
+    @Test
+    fun wandoujiaParsesDetailPayloadIntoStoreUpdate() {
+        val client = WandoujiaStoreClient(OkHttpClient())
+        val json = Json { ignoreUnknownKeys = true }
+        val detail = json.parseToJsonElement(
+            """
+            {
+              "id": 596157,
+              "packageName": "com.tencent.mm",
+              "name": "微信",
+              "versionName": "8.0.81",
+              "versionCode": 3240,
+              "totalSize": 266240000,
+              "size": 260000,
+              "iconUrl": "https://img.example/mm.png",
+              "downloadUrl": "https://dl.wandoujia.com/mm3240.apk?size=266240000",
+              "verDesc": "本次更新<br/>修复已知问题"
+            }
+            """.trimIndent(),
+        ).jsonObject
+
+        val update = client.parseDetailUpdate(detail, fallbackPackageName = "com.tencent.mm")
+        assertNotNull(update)
+        update!!
+        assertEquals("com.tencent.mm", update.packageName)
+        assertEquals("微信", update.displayName)
+        assertEquals("8.0.81", update.versionName)
+        assertEquals(3240L, update.versionCode)
+        assertEquals(266240000L, update.sizeBytes)
+        assertEquals("https://img.example/mm.png", update.iconUrl)
+        assertEquals(596157L, update.appId)
+        assertTrue(update.changeLog.contains("修复已知问题"))
+
+        val kibOnly = json.parseToJsonElement(
+            """{"id": 7, "packageName": "com.demo", "name": "Demo", "versionName": "1.0", "versionCode": 10, "size": 2048}""",
+        ).jsonObject
+        val parsed = client.parseDetailUpdate(kibOnly, fallbackPackageName = "com.demo")
+        assertNotNull(parsed)
+        assertEquals(2048L * 1024L, parsed!!.sizeBytes)
+    }
+
+    @Test
+    fun wandoujiaParsesSearchAppIdFromCombineResponse() {
+        val client = WandoujiaStoreClient(OkHttpClient())
+        val body = """
+            {
+              "state": {"code": 2000000},
+              "data": [
+                {
+                  "service": "search.app.list",
+                  "state": {"code": 2000000},
+                  "data": {
+                    "content": [
+                      {"id": 111, "packageName": "com.unrelated.app"},
+                      {"id": 596157, "packageName": "com.tencent.mm"}
+                    ]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        assertEquals(596157L, client.parseSearchAppId(body, "com.tencent.mm"))
+        assertEquals(0L, client.parseSearchAppId(body, "com.missing.app"))
+        val failedBody = """
+            {
+              "state": {"code": 2000000},
+              "data": [
+                {
+                  "service": "search.app.list",
+                  "state": {"code": 5000000},
+                  "data": {"content": [{"id": 596157, "packageName": "com.tencent.mm"}]}
+                }
+              ]
+            }
+        """.trimIndent()
+        assertEquals(0L, client.parseSearchAppId(failedBody, "com.tencent.mm"))
+    }
+
+    @Test
+    fun manualLookupsOnlyQueryEnabledStores() {
+        val xiaomi = FakeStoreClient(
+            source = StoreSource.XIAOMI,
+            update = StoreUpdate(
+                packageName = "com.tencent.mm",
+                displayName = "微信",
+                versionName = "8.0.81",
+                versionCode = 3240L,
+                sizeBytes = 200_000_000L,
+                changeLog = "",
+                iconUrl = "",
+                source = StoreSource.XIAOMI,
+                downloadUrl = "https://xiaomi.example/mm.apk",
+            ),
+        )
+        val vivo = FakeStoreClient(
+            source = StoreSource.VIVO,
+            update = StoreUpdate(
+                packageName = "com.tencent.mm",
+                displayName = "微信",
+                versionName = "8.0.80",
+                versionCode = 3220L,
+                sizeBytes = 190_000_000L,
+                changeLog = "",
+                iconUrl = "",
+                source = StoreSource.VIVO,
+                downloadUrl = "https://vivo.example/mm.apk",
+            ),
+        )
+        var enabled = setOf(StoreSource.XIAOMI.id)
+        val checker = StoreUpdateChecker(
+            enabledStoreIdsProvider = { enabled },
+            clients = listOf(xiaomi, vivo),
+        )
+        val installed = StorePackage("com.tencent.mm", 3200L, "8.0.79")
+
+        val found = kotlinx.coroutines.runBlocking { checker.lookupPackage(installed) }
+        assertEquals(listOf(StoreSource.XIAOMI), found.map { it.source })
+        assertEquals(1, xiaomi.lookupCalls)
+        assertEquals(0, vivo.lookupCalls)
+
+        val cached = kotlinx.coroutines.runBlocking { checker.lookupPackage(installed) }
+        assertEquals(listOf(StoreSource.XIAOMI), cached.map { it.source })
+        assertEquals(1, xiaomi.lookupCalls)
+        assertEquals(listOf(StoreSource.XIAOMI), checker.cachedForPackage("com.tencent.mm").map { it.source })
+
+        enabled = setOf(StoreSource.XIAOMI.id, StoreSource.VIVO.id)
+        val expanded = kotlinx.coroutines.runBlocking { checker.lookupPackage(installed) }
+        assertEquals(listOf(StoreSource.XIAOMI, StoreSource.VIVO), expanded.map { it.source })
+        assertEquals(2, xiaomi.lookupCalls)
+        assertEquals(1, vivo.lookupCalls)
+
+        enabled = setOf(StoreSource.VIVO.id)
+        val history = kotlinx.coroutines.runBlocking {
+            checker.lookupHistory(packageName = "com.tencent.mm", installedVersionCode = 3200L)
+        }
+        assertEquals(listOf(StoreSource.VIVO), history.queriedSources)
+        assertEquals(listOf(3220L), history.versions.map { it.versionCode })
+
+        enabled = emptySet()
+        assertTrue(kotlinx.coroutines.runBlocking { checker.lookupPackage(installed) }.isEmpty())
+        assertTrue(checker.cachedForPackage("com.tencent.mm").isEmpty())
+        assertTrue(checker.enabledSources().isEmpty())
+    }
+
+    private class FakeStoreClient(
+        override val source: StoreSource,
+        private val update: StoreUpdate,
+    ) : StoreClient {
+        var lookupCalls = 0
+            private set
+
+        override suspend fun checkUpdates(installed: List<StorePackage>): List<StoreUpdate> = emptyList()
+
+        override suspend fun lookupPackage(installed: StorePackage): StoreUpdate? {
+            lookupCalls++
+            return update
+        }
+
+        override suspend fun resolveDownload(update: StoreUpdate, installed: StorePackage): StoreDownload =
+            StoreDownload(url = update.downloadUrl)
+    }
 }

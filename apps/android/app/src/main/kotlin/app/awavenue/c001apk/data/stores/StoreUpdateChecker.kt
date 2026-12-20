@@ -14,17 +14,27 @@ import java.util.concurrent.ConcurrentHashMap
  * caching batch & per-package results for a short TTL so navigating between the
  * update list, app tab badge, and unlisted app pages does not repeat network calls.
  */
-class StoreUpdateChecker(
-    private val settings: AppSettings,
-    baseClient: OkHttpClient,
-    cacheRoot: File? = null,
+class StoreUpdateChecker internal constructor(
+    private val enabledStoreIdsProvider: () -> Set<String>,
+    private val clients: List<StoreClient>,
     private val signingCertsProvider: ((String) -> Set<String>)? = null,
-    private val clients: List<StoreClient> = buildDefaultClients(
-        settings = settings,
-        baseClient = baseClient,
-        cacheRoot = cacheRoot,
-    ),
 ) {
+    constructor(
+        settings: AppSettings,
+        baseClient: OkHttpClient,
+        cacheRoot: File? = null,
+        signingCertsProvider: ((String) -> Set<String>)? = null,
+        clients: List<StoreClient> = buildDefaultClients(
+            settings = settings,
+            baseClient = baseClient,
+            cacheRoot = cacheRoot,
+        ),
+    ) : this(
+        enabledStoreIdsProvider = { settings.enabledStoreSources },
+        clients = clients,
+        signingCertsProvider = signingCertsProvider,
+    )
+
     private val batchLock = Any()
     private var cachedBatchAt = 0L
     private var cachedEnabledIds: Set<String> = emptySet()
@@ -47,7 +57,7 @@ class StoreUpdateChecker(
     )
 
     fun enabledSources(): List<StoreClient> {
-        val enabled = settings.enabledStoreSources
+        val enabled = enabledStoreIdsProvider()
         return clients.filter { it.source.id in enabled }
     }
 
@@ -115,7 +125,7 @@ class StoreUpdateChecker(
     }
 
     fun cachedForPackage(packageName: String): List<StoreUpdate> {
-        val enabledIds = settings.enabledStoreSources
+        val enabledIds = enabledStoreIdsProvider()
         val now = System.currentTimeMillis()
         val perPkg = perPackageLookupCache[packageName]
         if (perPkg != null && now - perPkg.checkedAt < CACHE_TTL_MILLIS && perPkg.enabledIds == enabledIds) {
@@ -130,8 +140,8 @@ class StoreUpdateChecker(
     }
 
     /**
-     * Queries all enabled stores for a single installed package (including when already at latest),
-     * used when opening an app that Coolapk does not list.
+     * Queries the user's enabled stores for a single package (including when already at latest),
+     * used for the download source picker on app detail and history pages.
      */
     suspend fun lookupPackage(
         installed: StorePackage,
@@ -195,8 +205,7 @@ class StoreUpdateChecker(
         if (packageName.isBlank()) {
             return StoreHistoryLookupResult(emptyList(), emptyList())
         }
-        val activeClients = (enabledSources() + clients.filterIsInstance<WandoujiaStoreClient>())
-            .distinctBy { it.source }
+        val activeClients = enabledSources().distinctBy { it.source }
         if (activeClients.isEmpty()) {
             return StoreHistoryLookupResult(emptyList(), emptyList())
         }

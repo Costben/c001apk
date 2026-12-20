@@ -245,7 +245,6 @@ fun ApkScreen(packageName: String) {
     }
     var selectedHeaderSourceId by remember(packageName) { mutableStateOf("coolapk") }
     var sourceSheetOpen by remember { mutableStateOf(false) }
-    var headerStoreNonce by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(packageName) {
         if (!state.localLoaded) {
@@ -358,13 +357,9 @@ fun ApkScreen(packageName: String) {
     }
 
     val remoteVersionCode = detail?.long("apkversioncode") ?: 0L
-    LaunchedEffect(packageName, detail != null, localApp?.versionCode, app.settings.enabledStoreSources, headerStoreNonce) {
+    val enabledStoreIds = app.settings.enabledStoreSources
+    LaunchedEffect(packageName, detail != null, localApp?.versionCode, enabledStoreIds) {
         if (detail == null) return@LaunchedEffect
-        if (app.settings.enabledStoreSources.isEmpty()) {
-            storeMatches = emptyList()
-            selectedHeaderSourceId = "coolapk"
-            return@LaunchedEffect
-        }
         val local = localApp
         storeMatches = app.storeUpdates.lookupPackage(
             installed = StorePackage(
@@ -372,20 +367,29 @@ fun ApkScreen(packageName: String) {
                 versionCode = local?.versionCode ?: 0L,
                 versionName = local?.versionName.orEmpty(),
             ),
-            force = headerStoreNonce > 0,
         )
-        if (selectedHeaderSourceId != "coolapk" && storeMatches.none { it.source.id == selectedHeaderSourceId }) {
-            selectedHeaderSourceId = "coolapk"
-        }
     }
 
-    val activeStoreMatch = storeMatches.firstOrNull { it.source.id == selectedHeaderSourceId }
+    val visibleStoreMatches = remember(storeMatches, enabledStoreIds) {
+        storeMatches.filter { it.source.id in enabledStoreIds }
+    }
+    val coolapkSourceEnabled = app.settings.coolapkUpdateSource
+    val availableSourceIds = remember(visibleStoreMatches, coolapkSourceEnabled) {
+        buildList {
+            if (coolapkSourceEnabled) add("coolapk")
+            visibleStoreMatches.forEach { add(it.source.id) }
+        }
+    }
+    val effectiveSourceId = selectedHeaderSourceId.takeIf { it in availableSourceIds }
+        ?: availableSourceIds.firstOrNull()
+        ?: "coolapk"
+    val activeStoreMatch = visibleStoreMatches.firstOrNull { it.source.id == effectiveSourceId }
     val activeVersionCode = activeStoreMatch?.versionCode ?: remoteVersionCode
     val downloadState = ApkDownloadManager.stateOf(packageName, activeVersionCode)
-    val headerSourceOptions = remember(detail, storeMatches, selectedHeaderSourceId) {
+    val headerSourceOptions = remember(detail, visibleStoreMatches, effectiveSourceId, coolapkSourceEnabled) {
         val current = detail
         buildList {
-            if (current != null) {
+            if (current != null && coolapkSourceEnabled) {
                 val verName = current.string("apkversionname")
                 val verCode = current.string("apkversioncode")
                 val verText = if (verCode.isNotEmpty()) "$verName ($verCode)" else verName
@@ -395,11 +399,11 @@ fun ApkScreen(packageName: String) {
                         id = "coolapk",
                         label = "酷安",
                         versionSummary = listOfNotNull(verText.takeIf { it.isNotEmpty() }, sizeText).joinToString(" · "),
-                        selected = selectedHeaderSourceId == "coolapk",
+                        selected = effectiveSourceId == "coolapk",
                     ),
                 )
             }
-            storeMatches.forEach { match ->
+            visibleStoreMatches.forEach { match ->
                 val verText = if (match.versionName.isNotBlank()) {
                     "${match.versionName} (${match.versionCode})"
                 } else {
@@ -411,7 +415,7 @@ fun ApkScreen(packageName: String) {
                         id = match.source.id,
                         label = match.source.label,
                         versionSummary = listOfNotNull(verText, sizeText).joinToString(" · "),
-                        selected = selectedHeaderSourceId == match.source.id,
+                        selected = effectiveSourceId == match.source.id,
                     ),
                 )
             }
@@ -602,8 +606,8 @@ fun ApkScreen(packageName: String) {
                                                 }
                                                 if (hasMore) {
                                                     val currentDetail = detail
-                                                    val wdjAppId = remember(storeMatches) {
-                                                        storeMatches.firstOrNull { it.source == StoreSource.WANDOUJIA }?.appId ?: 0L
+                                                    val wdjAppId = remember(visibleStoreMatches) {
+                                                        visibleStoreMatches.firstOrNull { it.source == StoreSource.WANDOUJIA }?.appId ?: 0L
                                                     }
                                                     val historyRoute = Route.ApkHistory(
                                                         packageName = packageName,
@@ -632,6 +636,7 @@ fun ApkScreen(packageName: String) {
                                                                     }
                                                                     add("历史版本" to { navigator.push(historyRoute) })
                                                                     add("下载管理" to { navigator.push(Route.DownloadManager) })
+                                                                    add("更新源设置" to { sourceSheetOpen = true })
                                                                     if (currentDetail != null) {
                                                                         add((if (isFollow) "取消关注" else "关注") to { onFollowClick() })
                                                                         add(
@@ -882,7 +887,6 @@ fun ApkScreen(packageName: String) {
             onDismiss = {
                 sourceSheetOpen = false
                 if (app.settings.enabledStoreSources != initialStores) {
-                    headerStoreNonce++
                     scope.launch {
                         InstalledAppUpdateState.refreshIfNeeded(context, app.repository, force = true)
                     }
@@ -952,11 +956,6 @@ private fun LocalApkFallback(
     }
 
     LaunchedEffect(app.packageName, app.versionCode, storeCheckNonce, container.settings.enabledStoreSources) {
-        if (container.settings.enabledStoreSources.isEmpty()) {
-            storeMatches = emptyList()
-            checkingStores = false
-            return@LaunchedEffect
-        }
         checkingStores = true
         storeMatches = container.storeUpdates.lookupPackage(
             installed = StorePackage(
@@ -967,6 +966,11 @@ private fun LocalApkFallback(
             force = storeCheckNonce > 0,
         )
         checkingStores = false
+    }
+
+    val enabledStoreIds = container.settings.enabledStoreSources
+    val visibleStoreMatches = remember(storeMatches, enabledStoreIds) {
+        storeMatches.filter { it.source.id in enabledStoreIds }
     }
 
     Column(
@@ -1036,11 +1040,11 @@ private fun LocalApkFallback(
                 onEdit = onOpenGitHubDialog,
             )
         }
-        if (storeMatches.isNotEmpty()) {
+        if (visibleStoreMatches.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             StoreSourceStatusCard(
                 installedApp = app,
-                matches = storeMatches,
+                matches = visibleStoreMatches,
                 selectedStoreId = selectedStoreId,
                 checking = checkingStores,
                 onSelectStore = { selectedStoreId = it },

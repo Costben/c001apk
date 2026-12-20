@@ -128,7 +128,7 @@ internal fun SplitApkDownloadPill(
     modifier: Modifier = Modifier,
 ) {
     val showUnifiedSplit = state is ApkDownloadState.Idle || state is ApkDownloadState.Failed
-    if (!showUnifiedSplit) {
+    if (!showUnifiedSplit || options.isEmpty()) {
         ApkDownloadPill(
             state = state,
             idleText = idleText,

@@ -51,47 +51,49 @@ class WandoujiaStoreClient(
             if (eligible.isEmpty()) return@withContext emptyList()
 
             val localByPkg = eligible.associateBy { it.packageName }
-            val content = buildJsonArray {
-                eligible.forEach { app ->
-                    add(
-                        buildJsonObject {
-                            put("packageName", app.packageName)
-                            put("versionName", app.versionName)
-                            put("versionCode", app.versionCode)
-                            put("signature", "")
-                            put("isSystemApp", 0)
-                            put("installedTime", 0L)
-                            put("RFF", "")
-                            put("ZFF", "")
-                        },
-                    )
-                }
-            }
-            val envelope = buildJsonObject {
-                put("id", requestId())
-                put("client", clientIdentity())
-                put(
-                    "data",
-                    buildJsonObject {
-                        put("flags", 1081)
-                        put("content", content)
-                    },
-                )
-                put("sign", "")
-            }
-            val bodyText = postM90("/api/resource.app.checkUpdateV1", envelope)
+            val bodyText = postM90("/api/resource.app.checkUpdateV1", buildCheckUpdateBody(eligible))
             parseCheckUpdateResponse(bodyText, localByPkg, onlyNewer = true)
         }
 
     override suspend fun lookupPackage(installed: StorePackage): StoreUpdate? =
         withContext(Dispatchers.IO) {
-            if (installed.packageName.isBlank()) return@withContext null
-            val content = buildJsonArray {
+            val packageName = installed.packageName.trim()
+            if (packageName.isBlank()) return@withContext null
+
+            // checkUpdateV1 only returns a subset of packages (WeChat, Taobao, Douyin, etc. come back empty),
+            // so fall through to the history and search endpoints before giving up.
+            val fromCheckUpdate = runCatching {
+                val probe = installed.copy(packageName = packageName, versionName = "", versionCode = 1L)
+                val bodyText = postM90("/api/resource.app.checkUpdateV1", buildCheckUpdateBody(listOf(probe)))
+                parseCheckUpdateResponse(
+                    bodyText = bodyText,
+                    localByPackage = mapOf(packageName to installed),
+                    onlyNewer = false,
+                ).firstOrNull()
+            }.getOrNull()
+            if (fromCheckUpdate != null) return@withContext fromCheckUpdate
+
+            val fromHistory = runCatching {
+                val page = lookupHistory(packageName = packageName, appId = 0L, offset = 0)
+                latestHistoryUpdate(page, packageName)
+            }.getOrNull()
+            if (fromHistory != null) return@withContext fromHistory
+
+            val appId = runCatching { resolveAppId(packageName) }.getOrNull() ?: 0L
+            if (appId <= 0L) return@withContext null
+            runCatching {
+                parseDetailUpdate(fetchDetailObject(appId), fallbackPackageName = packageName)
+            }.getOrNull()
+        }
+
+    private fun buildCheckUpdateBody(packages: List<StorePackage>): JsonObject {
+        val content = buildJsonArray {
+            packages.forEach { app ->
                 add(
                     buildJsonObject {
-                        put("packageName", installed.packageName)
-                        put("versionName", "")
-                        put("versionCode", 1L)
+                        put("packageName", app.packageName)
+                        put("versionName", app.versionName)
+                        put("versionCode", app.versionCode)
                         put("signature", "")
                         put("isSystemApp", 0)
                         put("installedTime", 0L)
@@ -100,25 +102,20 @@ class WandoujiaStoreClient(
                     },
                 )
             }
-            val envelope = buildJsonObject {
-                put("id", requestId())
-                put("client", clientIdentity())
-                put(
-                    "data",
-                    buildJsonObject {
-                        put("flags", 1081)
-                        put("content", content)
-                    },
-                )
-                put("sign", "")
-            }
-            val bodyText = postM90("/api/resource.app.checkUpdateV1", envelope)
-            parseCheckUpdateResponse(
-                bodyText = bodyText,
-                localByPackage = mapOf(installed.packageName to installed),
-                onlyNewer = false,
-            ).firstOrNull()
         }
+        return buildJsonObject {
+            put("id", requestId())
+            put("client", clientIdentity())
+            put(
+                "data",
+                buildJsonObject {
+                    put("flags", 1081)
+                    put("content", content)
+                },
+            )
+            put("sign", "")
+        }
+    }
 
     override suspend fun resolveDownload(update: StoreUpdate, installed: StorePackage): StoreDownload =
         withContext(Dispatchers.IO) {
@@ -145,12 +142,22 @@ class WandoujiaStoreClient(
     ): StoreHistoryPage = withContext(Dispatchers.IO) {
         val normalizedPkg = packageName.trim()
         if (normalizedPkg.isBlank()) return@withContext StoreHistoryPage(emptyList())
-        val requestAppId = appId.coerceAtLeast(0L)
+        val requestedAppId = appId.coerceAtLeast(0L)
+        val page = requestHistoryPage(normalizedPkg, requestedAppId, offset)
+        if (requestedAppId > 0L || page.items.isNotEmpty() || page.appId > 0L) {
+            return@withContext page
+        }
+        val resolved = runCatching { resolveAppId(normalizedPkg) }.getOrNull() ?: 0L
+        if (resolved <= 0L) return@withContext page
+        requestHistoryPage(normalizedPkg, resolved, offset)
+    }
+
+    private fun requestHistoryPage(packageName: String, appId: Long, offset: Int): StoreHistoryPage {
         val data = buildJsonObject {
             put("offset", offset)
-            put("appId", requestAppId)
+            put("appId", appId)
             put("count", HISTORY_PAGE_SIZE)
-            put("packageName", normalizedPkg)
+            put("packageName", packageName)
             put("page", offset / HISTORY_PAGE_SIZE + 1)
         }
         val envelope = buildJsonObject {
@@ -161,7 +168,85 @@ class WandoujiaStoreClient(
             put("encrypt", "md5")
         }
         val bodyText = postJson("/api/resource.app.getHistoryInfo", envelope)
-        parseHistoryResponse(bodyText, requestAppId, normalizedPkg)
+        return parseHistoryResponse(bodyText, appId, packageName)
+    }
+
+    internal fun latestHistoryUpdate(page: StoreHistoryPage, fallbackPackageName: String): StoreUpdate? {
+        val latest = page.items.maxByOrNull { it.versionCode } ?: return null
+        return latest.copy(
+            packageName = latest.packageName.ifBlank { fallbackPackageName },
+            displayName = latest.displayName.ifBlank {
+                latest.packageName.ifBlank { fallbackPackageName }
+            },
+            appId = latest.appId.takeIf { it > 0L } ?: page.appId,
+        ).toStoreUpdate()
+    }
+
+    internal fun parseDetailUpdate(detail: JsonObject, fallbackPackageName: String): StoreUpdate? {
+        val pkg = detail.str("packageName").ifBlank { fallbackPackageName }
+        val versionCode = detail.long("versionCode")
+        if (pkg.isBlank() || versionCode <= 0L) return null
+        val downloadUrl = detail.str("downloadUrl")
+        val sizeFromUrl = urlParameter(downloadUrl, "size")?.toLongOrNull()?.takeIf { it > 0L }
+        val sizeBytes = detail.long("totalSize").takeIf { it > 0L }
+            ?: sizeFromUrl
+            ?: (detail.long("size").coerceAtLeast(0L) * 1024L)
+        return StoreUpdate(
+            packageName = pkg,
+            displayName = detail.str("name").ifBlank { pkg },
+            versionName = detail.str("versionName"),
+            versionCode = versionCode,
+            sizeBytes = sizeBytes,
+            changeLog = plainText(detail.str("verDesc")),
+            iconUrl = detail.str("iconUrl"),
+            source = StoreSource.WANDOUJIA,
+            appId = detail.long("id").takeIf { it > 0L } ?: detail.long("appId"),
+            downloadUrl = downloadUrl,
+        )
+    }
+
+    internal fun parseSearchAppId(bodyText: String, packageName: String): Long {
+        val root = runCatching { json.parseToJsonElement(bodyText) as? JsonObject }.getOrNull()
+            ?: return 0L
+        val entries = root["data"] as? JsonArray ?: return 0L
+        val search = entries.firstOrNull { el ->
+            (el as? JsonObject)?.str("service") == "search.app.list"
+        } as? JsonObject ?: return 0L
+        val stateCode = (search["state"] as? JsonObject)?.long("code", -1L) ?: -1L
+        if (stateCode != SUCCESS_CODE) return 0L
+        val content = (search["data"] as? JsonObject)?.get("content") as? JsonArray ?: return 0L
+        return content.firstNotNullOfOrNull { el ->
+            val item = el as? JsonObject ?: return@firstNotNullOfOrNull null
+            if (item.str("packageName") == packageName) item.long("id").takeIf { it > 0L } else null
+        } ?: 0L
+    }
+
+    private fun resolveAppId(packageName: String): Long {
+        val data = buildJsonArray {
+            add(
+                buildJsonObject {
+                    put("service", "search.app.list")
+                    put(
+                        "data",
+                        buildJsonObject {
+                            put("rcount", 4)
+                            put("screenWidth", 1080)
+                            put("s", "1")
+                            put("functions", "searchNotice,onlyShowNoDownload")
+                            put("offset", 0)
+                            put("pos", "wdj/search/search_result_top/organic(豌豆荚)")
+                            put("count", 10)
+                            put("recommend", 1)
+                            put("page", 1)
+                            put("keyword", packageName)
+                            put("ua", "%28Android%3BN%3BAndroidOS15%3BAppMarket%29")
+                            put("resourceType", 2)
+                        },
+                    )
+                },
+            )
+        }
+        return parseSearchAppId(postCombine(data), packageName)
     }
 
     internal fun parseHistoryResponse(
@@ -292,15 +377,7 @@ class WandoujiaStoreClient(
                 },
             )
         }
-        val reqId = requestId()
-        val envelope = buildJsonObject {
-            put("id", reqId)
-            put("client", clientIdentity())
-            put("data", data)
-            put("sign", WandoujiaM90.combineSign(reqId, data))
-            put("encrypt", "md5")
-        }
-        val bodyText = postJson("/api2/combine", envelope)
+        val bodyText = postCombine(data)
         val root = json.parseToJsonElement(bodyText) as? JsonObject
             ?: throw IllegalStateException("豌豆荚详情响应格式异常")
         requireSuccess(root, "应用详情")
@@ -311,6 +388,18 @@ class WandoujiaStoreClient(
         requireSuccess(detailEntry, "应用详情")
         return (detailEntry["data"] as? JsonObject)?.get("app") as? JsonObject
             ?: throw IllegalStateException("豌豆荚未收录该应用")
+    }
+
+    private fun postCombine(data: JsonArray): String {
+        val reqId = requestId()
+        val envelope = buildJsonObject {
+            put("id", reqId)
+            put("client", clientIdentity())
+            put("data", data)
+            put("sign", WandoujiaM90.combineSign(reqId, data))
+            put("encrypt", "md5")
+        }
+        return postJson("/api2/combine", envelope)
     }
 
     private fun postM90(path: String, envelope: JsonObject): String {
