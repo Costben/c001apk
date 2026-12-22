@@ -26,6 +26,7 @@ import app.awavenue.c001apk.ui.common.NetworkImage
 import app.awavenue.c001apk.ui.common.appDialogButtonColors
 import app.awavenue.c001apk.ui.common.glassSource
 import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
+import app.awavenue.c001apk.ui.layout.LocalDualPaneBottomBarClearance
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.Route
 import app.awavenue.c001apk.ui.nav.rememberPageListState
@@ -106,7 +107,10 @@ fun AccountsScreen() {
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
             contentPadding = PaddingValues(
                 top = innerPadding.calculateTopPadding(),
-                bottom = innerPadding.calculateBottomPadding() + 12.dp,
+                bottom = maxOf(
+                    innerPadding.calculateBottomPadding(),
+                    LocalDualPaneBottomBarClearance.current,
+                ) + 12.dp,
             ),
         ) {
             item {

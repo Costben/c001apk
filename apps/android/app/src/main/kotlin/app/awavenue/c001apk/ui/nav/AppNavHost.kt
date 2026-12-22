@@ -14,6 +14,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -54,6 +55,7 @@ import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -75,6 +77,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -88,7 +91,9 @@ import app.awavenue.c001apk.ui.blacklist.BlacklistScreen
 import app.awavenue.c001apk.ui.carousel.CarouselScreen
 import app.awavenue.c001apk.ui.chat.ChatScreen
 import app.awavenue.c001apk.ui.common.CopyScreen
+import app.awavenue.c001apk.ui.common.glassSource
 import app.awavenue.c001apk.ui.common.openCoolapkLink
+import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
 import app.awavenue.c001apk.ui.coolpic.CoolPicScreen
 import app.awavenue.c001apk.ui.dyh.DyhScreen
 import app.awavenue.c001apk.ui.event.EventScreen
@@ -104,14 +109,20 @@ import app.awavenue.c001apk.ui.image.ImageDismissOverlay
 import app.awavenue.c001apk.ui.image.ImageOrigins
 import app.awavenue.c001apk.ui.image.ImageViewScreen
 import app.awavenue.c001apk.ui.image.LocalImageOrigins
+import app.awavenue.c001apk.ui.layout.DualPaneBottomBarHost
+import app.awavenue.c001apk.ui.layout.DualPaneBottomBarPlacement
 import app.awavenue.c001apk.ui.layout.LocalActiveDivisionGap
+import app.awavenue.c001apk.ui.layout.LocalDualPaneBottomBarClearance
+import app.awavenue.c001apk.ui.layout.LocalDualPaneBottomBarHost
 import app.awavenue.c001apk.ui.layout.LocalInDetailPane
 import app.awavenue.c001apk.ui.layout.LocalScreenConfig
 import app.awavenue.c001apk.ui.layout.ScreenConfig
 import app.awavenue.c001apk.ui.layout.WideLayoutMinWidthDp
 import app.awavenue.c001apk.ui.layout.isFullscreenOnlyRoute
 import app.awavenue.c001apk.ui.layout.resolveDualPane
+import app.awavenue.c001apk.ui.layout.resolveDualPaneBottomBarPlacement
 import app.awavenue.c001apk.ui.layout.resolveEffectiveWide
+import app.awavenue.c001apk.ui.layout.shouldAutoCenterNarrowDualPaneBottomBar
 import app.awavenue.c001apk.ui.login.LoginScreen
 import app.awavenue.c001apk.ui.main.BottomBarEntry
 import app.awavenue.c001apk.ui.main.MainScreen
@@ -142,7 +153,10 @@ import app.awavenue.c001apk.ui.topic.TopicScreen
 import app.awavenue.c001apk.ui.user.UserScreen
 import io.github.suqi8.coui.kmp.basic.AppBarBlurOverlayDefaults
 import io.github.suqi8.coui.kmp.basic.ListDetailViewDefaults
+import io.github.suqi8.coui.kmp.basic.LocalPlatformBottomBarMaterialEnabled
 import io.github.suqi8.coui.kmp.basic.Scaffold
+import io.github.suqi8.coui.kmp.blur.LayerBackdrop
+import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.squircle.SquircleShape
 import io.github.suqi8.coui.kmp.squircle.isSquircleEnabled
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -291,6 +305,33 @@ fun AppNavHost(
         if (paneEntry == null && readingSidebar.hidden) readingSidebar.show()
     }
     val paneOpen = paneEntry != null && !readingSidebar.hidden
+    val listPaneWidth = ((windowWidth - 1.dp) * (ListPaneWeight / (ListPaneWeight + DetailPaneWeight)))
+        .coerceAtLeast(0.dp)
+    val wideBottomBarAlwaysCentered = settings.wideBottomBarAlwaysCentered
+    val autoCenterNarrowDualPaneBottomBar =
+        shouldAutoCenterNarrowDualPaneBottomBar(listPaneWidth.value)
+    val liftBottomBar = dualPane && paneOpen && (
+        wideBottomBarAlwaysCentered || autoCenterNarrowDualPaneBottomBar
+        )
+    val bottomBarPlacement = resolveDualPaneBottomBarPlacement(
+        dualPaneLayout = dualPane && paneOpen,
+        topRightPaneRoute = paneEntry?.route,
+        alwaysCentered = wideBottomBarAlwaysCentered,
+        leftPaneWidthDp = listPaneWidth.value,
+    )
+    val dualPaneBackdrop = if (liftBottomBar) rememberGlassBackdrop() else null
+    val dualPaneBottomBarHost = remember { DualPaneBottomBarHost() }
+    val rightPaneBottomBarClearance = if (
+        liftBottomBar && bottomBarPlacement == DualPaneBottomBarPlacement.WindowCenter
+    ) {
+        if (dualPaneBottomBarHost.barHeightPx > 0) {
+            with(density) { dualPaneBottomBarHost.barHeightPx.toDp() }
+        } else {
+            80.dp
+        }
+    } else {
+        0.dp
+    }
     val rootHasWork = navigator.stack.size > 1 || navigator.mainBackAvailable
     val usePredictiveOverlay = predictiveBack && (pageOverlay != null || imageOverlay != null || paneEntry == null)
     val currentPaneEntry by rememberUpdatedState(paneEntry)
@@ -614,7 +655,28 @@ fun AppNavHost(
                     cardBackdropTailOnMain = tailOnMain,
                 )
             }
-            Row(Modifier.fillMaxSize()) {
+            fun isSplitCoveredByFullscreen(): Boolean {
+                val activeOverlay = activeOverlayEntry() ?: return false
+                if (!activeOverlay.shown) return false
+                if (gestureEntry === activeOverlay && revealing) return false
+                if (activeLeavingSlide() != null || currentLeavingCardExpand() != null) return false
+                if (!activeOverlay.shrinksToOrigin()) {
+                    val slideProgress = activeOverlay.slideEnterProgress?.invoke() ?: return false
+                    if (slideProgress < 1f) return false
+                }
+                if (activeOverlay.isCardExpandRoute()) {
+                    val cardProgress = activeOverlay.cardEnterProgress?.invoke() ?: return false
+                    if (cardProgress < 1f) return false
+                }
+                return true
+            }
+            val fullscreenCoversBelow by remember(navigator, dualPane) {
+                derivedStateOf { isSplitCoveredByFullscreen() }
+            }
+            val recordDualPaneBackdrop = liftBottomBar &&
+                bottomBarPlacement == DualPaneBottomBarPlacement.WindowCenter &&
+                !fullscreenCoversBelow
+            Row(Modifier.fillMaxSize().glassSource(if (recordDualPaneBackdrop) dualPaneBackdrop else null)) {
                 // The list keeps its composition even when the reader hides it, so its scroll
                 // position and tabs are still there when it comes back; at zero width it also
                 // stops taking touches.
@@ -664,6 +726,7 @@ fun AppNavHost(
                     CompositionLocalProvider(
                         LocalCurrentBackStackEntry provides navigator.stack.firstOrNull(),
                         LocalNavigator provides mainPaneNav,
+                        LocalDualPaneBottomBarHost provides if (liftBottomBar) dualPaneBottomBarHost else null,
                     ) {
                         MainScreen(coveredByOverlay = pageOverlay != null || imageOverlay != null)
                     }
@@ -690,6 +753,7 @@ fun AppNavHost(
                                 CompositionLocalProvider(
                                     LocalReadingSidebar provides readingSidebar,
                                     LocalInDetailPane provides true,
+                                    LocalDualPaneBottomBarClearance provides rightPaneBottomBarClearance,
                                     LocalNavigator provides navigator,
                                     LocalCurrentBackStackEntry provides activePane,
                                 ) {
@@ -699,6 +763,18 @@ fun AppNavHost(
                         }
                     }
                 }
+            }
+
+            if (liftBottomBar) {
+                DualPaneBottomBarOverlay(
+                    host = dualPaneBottomBarHost,
+                    placement = bottomBarPlacement,
+                    windowWidth = windowWidth,
+                    listPaneWidth = listPaneWidth,
+                    backdrop = dualPaneBackdrop,
+                    hiddenByFullscreen = { fullscreenCoversBelow },
+                    modifier = Modifier.align(Alignment.BottomStart),
+                )
             }
 
             // The page under the top one is drawn while a gesture is pulling the top non-image page away;
@@ -1351,6 +1427,52 @@ private suspend fun alignCardBelowBar(origin: ExpandOrigin?, barBottom: () -> Fl
     if (moved > 0.5f) {
         origin.lastBounds = origin.lastBounds?.let {
             Rect(it.left, it.top + moved, it.right, it.bottom + moved)
+        }
+    }
+}
+
+/**
+ * Renders the main floating bottom bar above both panes when dual-pane mode lifts it to avoid
+ * squeezing into a narrow left pane or when the user enables centered wide-screen navigation.
+ */
+@Composable
+private fun DualPaneBottomBarOverlay(
+    host: DualPaneBottomBarHost,
+    placement: DualPaneBottomBarPlacement,
+    windowWidth: Dp,
+    listPaneWidth: Dp,
+    backdrop: LayerBackdrop?,
+    hiddenByFullscreen: () -> Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val content = host.content ?: return
+    val targetWidth = if (placement == DualPaneBottomBarPlacement.WindowCenter) {
+        windowWidth
+    } else {
+        listPaneWidth
+    }
+    val animatedWidth by animateDpAsState(
+        targetValue = targetWidth,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "dualPaneBottomBarWidth",
+    )
+    val sampledBackdrop = if (placement == DualPaneBottomBarPlacement.WindowCenter) {
+        backdrop
+    } else {
+        host.leftPaneBackdrop ?: backdrop
+    }
+    CompositionLocalProvider(
+        LocalBackdrop provides sampledBackdrop,
+        LocalPlatformBottomBarMaterialEnabled provides false,
+    ) {
+        Box(
+            modifier
+                .width(animatedWidth)
+                .drawWithContent {
+                    if (!hiddenByFullscreen()) drawContent()
+                },
+        ) {
+            content()
         }
     }
 }

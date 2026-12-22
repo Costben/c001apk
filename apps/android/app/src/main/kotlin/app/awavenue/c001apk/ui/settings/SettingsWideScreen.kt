@@ -106,6 +106,14 @@ fun SettingsWideScreen() {
                     cardListPosition = CardListPosition.Middle,
                 )
                 SwitchPreference(
+                    title = "宽屏底栏始终居中",
+                    summary = "双栏模式下底栏保持全窗居中（聊天、回复与底栏编辑页自动避让）",
+                    checked = settings.wideBottomBarAlwaysCentered,
+                    enabled = settings.allowLandscape,
+                    onCheckedChange = settings::updateWideBottomBarAlwaysCentered,
+                    cardListPosition = CardListPosition.Middle,
+                )
+                SwitchPreference(
                     title = "折叠屏模式",
                     summary = "外屏保持竖屏；展开后恢复宽屏并使用独立列数",
                     checked = settings.foldableMode,

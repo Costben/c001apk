@@ -28,6 +28,7 @@ class ConfigBackupTest {
             "bottomBarItems",
             buildJsonObject { put("t", JsonPrimitive("s")); put("v", JsonPrimitive("Home,Notifications,Mine")) },
         )
+        put("wideBottomBarAlwaysCentered", buildJsonObject { put("t", JsonPrimitive("b")); put("v", JsonPrimitive(true)) })
         // Sensitive keys intentionally injected to verify Preferences strips them.
         put("szlmId", buildJsonObject { put("t", JsonPrimitive("s")); put("v", JsonPrimitive("secret-szlm")) })
         put("xAppDevice", buildJsonObject { put("t", JsonPrimitive("s")); put("v", JsonPrimitive("secret-device")) })
@@ -88,10 +89,11 @@ class ConfigBackupTest {
 
         val preview = ConfigBackupCodec.decodeAndValidate(raw, BackupKind.Preferences)
         assertEquals(BackupKind.Preferences, preview.kind)
-        assertEquals(6, preview.settingsCount)
+        assertEquals(7, preview.settingsCount)
         assertTrue(preview.snapshot.settingsEntries.containsKey("homeTabName"))
         assertTrue(preview.snapshot.settingsEntries.containsKey("homeTabOrder"))
         assertTrue(preview.snapshot.settingsEntries.containsKey("bottomBarItems"))
+        assertTrue(preview.snapshot.settingsEntries.containsKey("wideBottomBarAlwaysCentered"))
         assertEquals(0, preview.accountCount)
         assertNull(preview.activeAccountName)
         assertEquals(listOf("10001", "10002"), preview.snapshot.blockedUsers)
