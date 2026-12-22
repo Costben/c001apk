@@ -210,7 +210,6 @@ fun LocalFollowFeed(
             columns = effectiveColumns,
             onColumnsChange = onColumnsChange,
             scrollableState = if (useMultiColumnGrid) gridState else listState,
-            hudTopOffset = contentPadding.calculateTopPadding() + 12.dp,
             modifier = Modifier.fillMaxSize(),
         ) {
             if (useMultiColumnGrid) {

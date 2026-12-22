@@ -1,6 +1,5 @@
 package app.awavenue.c001apk.ui.layout
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.CubicBezierEasing
@@ -11,26 +10,15 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -45,14 +33,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -61,15 +46,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.awavenue.c001apk.ui.LocalApp
 import io.github.suqi8.coui.kmp.basic.AppBarBlurOverlayDefaults
-import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -585,7 +565,6 @@ fun PinchColumnsContainer(
     scrollableState: ScrollableState? = null,
     minColumns: Int = MinWideFeedColumns,
     maxColumns: Int = MaxWideFeedColumns,
-    hudTopOffset: Dp = 16.dp,
     content: @Composable () -> Unit,
 ) {
     val settings = LocalApp.current.settings
@@ -730,18 +709,6 @@ fun PinchColumnsContainer(
         }
     }
 
-    var hudVisible by remember { mutableStateOf(false) }
-    var hudTick by remember { mutableIntStateOf(0) }
-    var hudText by remember { mutableStateOf("") }
-
-    LaunchedEffect(hudTick) {
-        if (hudTick > 0) {
-            hudVisible = true
-            delay(1100L)
-            hudVisible = false
-        }
-    }
-
     Box(
         modifier = modifier
             .clipToBounds()
@@ -794,8 +761,6 @@ fun PinchColumnsContainer(
                             continuousState.clearTransition()
                         }
                         stepCommittedInGesture = true
-                        hudText = "$target 列"
-                        hudTick++
                         currentOnChange(target)
                         if (snapGridLayout && activeStyle != PinchReflowStyle.ColorOsGallery) {
                             commitSnapResetJob = scope.launch {
@@ -1013,8 +978,6 @@ fun PinchColumnsContainer(
                                 if (!hitBoundary && overshoot > 0.08f) {
                                     hitBoundary = true
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    hudText = if (atMinBoundary) "已到最小 $minColumns 列" else "已到最大 $maxColumns 列"
-                                    hudTick++
                                 }
                                 continue
                             }
@@ -1181,38 +1144,6 @@ fun PinchColumnsContainer(
                         }
                     },
             )
-        }
-
-        AnimatedVisibility(
-            visible = effectiveEnabled && hudVisible && hudText.isNotEmpty(),
-            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.92f, animationSpec = tween(150)),
-            exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.94f, animationSpec = tween(180)),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = hudTopOffset),
-        ) {
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color(0xD916181F))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Box(
-                    Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(COUITheme.colorScheme.primary),
-                )
-                Text(
-                    text = hudText,
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
         }
     }
 }
