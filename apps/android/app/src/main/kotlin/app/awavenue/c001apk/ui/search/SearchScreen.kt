@@ -173,6 +173,7 @@ fun SearchHistorySection(
                 ),
                 itemSpacing = SearchHistoryViewDefaults.FlowItemSpacing,
                 lineSpacing = SearchHistoryViewDefaults.FlowLineSpacing,
+                expandable = false,
             ) {
                 history.forEach { text ->
                     key(text) {

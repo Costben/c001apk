@@ -460,7 +460,7 @@ private fun SelectionMenu(
 ) {
     OverlayListPopup(
         show = show,
-        alignment = PopupPositionProvider.Align.BottomStart,
+        alignment = PopupPositionProvider.Align.Start,
         onDismissRequest = onDismiss,
     ) {
         ListPopupColumn {
