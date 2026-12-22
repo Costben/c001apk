@@ -26,6 +26,7 @@ import app.awavenue.c001apk.ui.common.TopBarIconButton
 import app.awavenue.c001apk.ui.common.glassSource
 import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
 import app.awavenue.c001apk.ui.common.rememberHapticClick
+import app.awavenue.c001apk.ui.layout.LocalDualPaneBottomBarClearance
 import app.awavenue.c001apk.ui.nav.LocalAppBarBounds
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.rememberPageListState
@@ -167,6 +168,7 @@ internal fun SettingsSubPage(
                 innerPadding.calculateBottomPadding(),
                 outerPadding.calculateBottomPadding(),
                 LocalSettingsEmbeddedBottomPadding.current,
+                LocalDualPaneBottomBarClearance.current,
             )
             LazyColumn(
                 state = listState,

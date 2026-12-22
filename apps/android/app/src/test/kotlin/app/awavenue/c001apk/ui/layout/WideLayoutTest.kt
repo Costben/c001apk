@@ -169,4 +169,112 @@ class WideLayoutTest {
         assertEquals(8.dp, resolveGridHorizontalSpacing(columns = 3, divisionGap = 320f to 348f))
         assertEquals(6.dp, resolveGridHorizontalSpacing(columns = 4, divisionGap = null))
     }
+
+    @Test
+    fun dualPaneBottomBarAutoCentersWhenNarrowAndYieldsToRightPaneBottomBar() {
+        assertTrue(shouldAutoCenterNarrowDualPaneBottomBar(MinDualPaneBottomBarLeftPaneWidthDp - 0.1f))
+        assertTrue(shouldAutoCenterNarrowDualPaneBottomBar(266f))
+        assertFalse(shouldAutoCenterNarrowDualPaneBottomBar(MinDualPaneBottomBarLeftPaneWidthDp))
+        assertFalse(shouldAutoCenterNarrowDualPaneBottomBar(380f))
+
+        // Non-dual-pane or empty right pane always centers in the full window.
+        assertEquals(
+            DualPaneBottomBarPlacement.WindowCenter,
+            resolveDualPaneBottomBarPlacement(
+                dualPaneLayout = false,
+                topRightPaneRoute = Route.Settings,
+                alwaysCentered = false,
+                leftPaneWidthDp = 420f,
+            ),
+        )
+        assertEquals(
+            DualPaneBottomBarPlacement.WindowCenter,
+            resolveDualPaneBottomBarPlacement(
+                dualPaneLayout = true,
+                topRightPaneRoute = null,
+                alwaysCentered = false,
+                leftPaneWidthDp = 420f,
+            ),
+        )
+
+        // Default off: wide left pane stays in the left pane; narrow left pane auto-centers for Settings.
+        assertEquals(
+            DualPaneBottomBarPlacement.LeftPaneCenter,
+            resolveDualPaneBottomBarPlacement(
+                dualPaneLayout = true,
+                topRightPaneRoute = Route.Settings,
+                alwaysCentered = false,
+                leftPaneWidthDp = 360f,
+            ),
+        )
+        assertEquals(
+            DualPaneBottomBarPlacement.WindowCenter,
+            resolveDualPaneBottomBarPlacement(
+                dualPaneLayout = true,
+                topRightPaneRoute = Route.Settings,
+                alwaysCentered = false,
+                leftPaneWidthDp = 266f,
+            ),
+        )
+        assertEquals(
+            DualPaneBottomBarPlacement.LeftPaneCenter,
+            resolveDualPaneBottomBarPlacement(
+                dualPaneLayout = true,
+                topRightPaneRoute = Route.Settings,
+                alwaysCentered = false,
+                leftPaneWidthDp = MinDualPaneBottomBarLeftPaneWidthDp,
+            ),
+        )
+
+        // Always-centered enabled: centers Settings/Accounts/Feed even on wide left panes.
+        assertEquals(
+            DualPaneBottomBarPlacement.WindowCenter,
+            resolveDualPaneBottomBarPlacement(
+                dualPaneLayout = true,
+                topRightPaneRoute = Route.Settings,
+                alwaysCentered = true,
+                leftPaneWidthDp = 420f,
+            ),
+        )
+        assertEquals(
+            DualPaneBottomBarPlacement.WindowCenter,
+            resolveDualPaneBottomBarPlacement(
+                dualPaneLayout = true,
+                topRightPaneRoute = Route.Feed("10"),
+                alwaysCentered = true,
+                leftPaneWidthDp = 420f,
+            ),
+        )
+
+        // Routes with their own bottom bar / input bar / preview bar always yield back to the left pane.
+        val routesWithOwnBottomBar = listOf<Route>(
+            Route.Chat(ukey = "k", uid = "1", username = "u"),
+            Route.Reply2Reply(id = "10", replyId = "20"),
+            Route.SettingsBottomBar,
+        )
+        for (route in routesWithOwnBottomBar) {
+            assertTrue(route.hasOwnBottomBarInDetailPane())
+            assertEquals(
+                DualPaneBottomBarPlacement.LeftPaneCenter,
+                resolveDualPaneBottomBarPlacement(
+                    dualPaneLayout = true,
+                    topRightPaneRoute = route,
+                    alwaysCentered = true,
+                    leftPaneWidthDp = 420f,
+                ),
+            )
+            assertEquals(
+                DualPaneBottomBarPlacement.LeftPaneCenter,
+                resolveDualPaneBottomBarPlacement(
+                    dualPaneLayout = true,
+                    topRightPaneRoute = route,
+                    alwaysCentered = false,
+                    leftPaneWidthDp = 266f,
+                ),
+            )
+        }
+        assertFalse(Route.Settings.hasOwnBottomBarInDetailPane())
+        assertFalse(Route.Accounts.hasOwnBottomBarInDetailPane())
+        assertFalse(Route.Feed("1").hasOwnBottomBarInDetailPane())
+    }
 }

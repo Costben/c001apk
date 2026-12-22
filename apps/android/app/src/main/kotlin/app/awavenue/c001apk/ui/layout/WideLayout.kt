@@ -11,12 +11,18 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.awavenue.c001apk.ui.nav.Route
+import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 
 const val WideLayoutMinWidthDp = 600
 const val MinWideFeedColumns = 1
@@ -242,6 +248,68 @@ fun shouldSplitDetailScreen(
     inDetailPane: Boolean,
     mode: WideFeedLayoutMode,
 ): Boolean = isWide && !inDetailPane && mode == WideFeedLayoutMode.Waterfall
+
+/** 双栏模式下主壳底部导航栏的水平放置位置。 */
+enum class DualPaneBottomBarPlacement {
+    WindowCenter,
+    LeftPaneCenter,
+}
+
+/**
+ * 双栏模式下左侧栏能完整容纳带双侧附件悬浮底栏（3 个主标签 + 双侧 56dp 附件球及间距）的最小宽度。
+ * 固定开销为外边距 16×2 + 双侧附件 (56+12)×2 + 胶囊内边距 12×2 + 项间距 8×2 = 208dp，
+ * 320dp 可为每个主标签保留约 37dp 宽度，避免竖屏平板或较窄宽屏上标签与图标严重挤压。
+ */
+const val MinDualPaneBottomBarLeftPaneWidthDp = 320f
+
+fun shouldAutoCenterNarrowDualPaneBottomBar(leftPaneWidthDp: Float): Boolean =
+    leftPaneWidthDp < MinDualPaneBottomBarLeftPaneWidthDp
+
+/** 右侧分栏中的页面是否自带底部栏、输入框或底栏预览，决定主壳底栏是否退回左侧栏居中。 */
+fun Route.hasOwnBottomBarInDetailPane(): Boolean = when (this) {
+    is Route.Chat,
+    is Route.Reply2Reply,
+    Route.SettingsBottomBar,
+    -> true
+    else -> false
+}
+
+/**
+ * 解析双栏模式下主壳悬浮底栏的水平位置：
+ * - 非双栏或右侧无页面时，始终全窗居中；
+ * - 默认（[alwaysCentered] = false）且左栏 ≥ [MinDualPaneBottomBarLeftPaneWidthDp] 时，留在左栏居中；
+ * - 左栏 < [MinDualPaneBottomBarLeftPaneWidthDp] 或 [alwaysCentered] = true 时，
+ *   右侧无自有底栏则全窗居中，右侧有自有底栏则退回左栏避让。
+ */
+fun resolveDualPaneBottomBarPlacement(
+    dualPaneLayout: Boolean,
+    topRightPaneRoute: Route?,
+    alwaysCentered: Boolean = false,
+    leftPaneWidthDp: Float = Float.POSITIVE_INFINITY,
+): DualPaneBottomBarPlacement {
+    if (!dualPaneLayout || topRightPaneRoute == null) return DualPaneBottomBarPlacement.WindowCenter
+    if (!alwaysCentered && !shouldAutoCenterNarrowDualPaneBottomBar(leftPaneWidthDp)) {
+        return DualPaneBottomBarPlacement.LeftPaneCenter
+    }
+    return if (topRightPaneRoute.hasOwnBottomBarInDetailPane()) {
+        DualPaneBottomBarPlacement.LeftPaneCenter
+    } else {
+        DualPaneBottomBarPlacement.WindowCenter
+    }
+}
+
+/** 双栏模式下将左侧主壳悬浮底栏提升到全窗层渲染的宿主。 */
+@Stable
+class DualPaneBottomBarHost {
+    var content by mutableStateOf<(@Composable () -> Unit)?>(null)
+    var leftPaneBackdrop by mutableStateOf<LayerBackdrop?>(null)
+    var barHeightPx by mutableIntStateOf(0)
+}
+
+val LocalDualPaneBottomBarHost = staticCompositionLocalOf<DualPaneBottomBarHost?> { null }
+
+/** 双栏底栏全窗居中时为右侧无自有底栏的页面补充的底部滚动留白。 */
+val LocalDualPaneBottomBarClearance = staticCompositionLocalOf { 0.dp }
 
 /** 宽屏双栏模式下仍须全屏覆盖展示的路由。 */
 fun Route.isFullscreenOnlyRoute(): Boolean = when (this) {

@@ -203,6 +203,10 @@ class AppSettings(context: Context) {
     )
         private set
 
+    /** 宽屏双栏模式下底部导航栏是否始终全窗居中（右侧分栏自带底栏/输入栏的页面仍自动避让回左栏）。 */
+    var wideBottomBarAlwaysCentered by mutableStateOf(prefs.getBoolean(KEY_WIDE_BOTTOM_BAR_ALWAYS_CENTERED, false))
+        private set
+
     /** 宽屏瀑布流信息流列数（1~4）。 */
     var landscapeFeedColumns by mutableIntStateOf(
         prefs.getInt(KEY_LANDSCAPE_FEED_COLUMNS, DefaultWideFeedColumns)
@@ -454,6 +458,9 @@ class AppSettings(context: Context) {
     fun updateWideFeedLayoutMode(value: WideFeedLayoutMode) =
         put { putString(KEY_WIDE_FEED_LAYOUT_MODE, value.key) }.also { wideFeedLayoutMode = value }
 
+    fun updateWideBottomBarAlwaysCentered(value: Boolean) =
+        put { putBoolean(KEY_WIDE_BOTTOM_BAR_ALWAYS_CENTERED, value) }.also { wideBottomBarAlwaysCentered = value }
+
     fun updateLandscapeFeedColumns(value: Int) {
         val resolved = value.coerceIn(MinWideFeedColumns, MaxWideFeedColumns)
         put { putInt(KEY_LANDSCAPE_FEED_COLUMNS, resolved) }
@@ -652,6 +659,7 @@ class AppSettings(context: Context) {
         allowLandscape = prefs.getBoolean(KEY_ALLOW_LANDSCAPE, true)
         foldableMode = prefs.getBoolean(KEY_FOLDABLE_MODE, false)
         wideFeedLayoutMode = WideFeedLayoutMode.fromKey(prefs.getString(KEY_WIDE_FEED_LAYOUT_MODE, null))
+        wideBottomBarAlwaysCentered = prefs.getBoolean(KEY_WIDE_BOTTOM_BAR_ALWAYS_CENTERED, false)
         landscapeFeedColumns = prefs.getInt(KEY_LANDSCAPE_FEED_COLUMNS, DefaultWideFeedColumns)
             .coerceIn(MinWideFeedColumns, MaxWideFeedColumns)
         landscapeFollowColumns = prefs.getInt(KEY_LANDSCAPE_FOLLOW_COLUMNS, DefaultWideFeedColumns)
@@ -828,6 +836,7 @@ class AppSettings(context: Context) {
         const val KEY_ALLOW_LANDSCAPE = "allowLandscape"
         const val KEY_FOLDABLE_MODE = "foldableMode"
         const val KEY_WIDE_FEED_LAYOUT_MODE = "wideFeedLayoutMode"
+        const val KEY_WIDE_BOTTOM_BAR_ALWAYS_CENTERED = "wideBottomBarAlwaysCentered"
         const val KEY_LANDSCAPE_FEED_COLUMNS = "landscapeFeedColumns"
         const val KEY_LANDSCAPE_FOLLOW_COLUMNS = "landscapeFollowColumns"
         const val KEY_FOLDABLE_FEED_COLUMNS = "foldableFeedColumns"

@@ -42,6 +42,7 @@ import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
 import app.awavenue.c001apk.ui.common.rememberHapticClick
 import app.awavenue.c001apk.ui.common.toImageBitmap
 import app.awavenue.c001apk.ui.common.toast
+import app.awavenue.c001apk.ui.layout.LocalDualPaneBottomBarClearance
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.Route
 import app.awavenue.c001apk.ui.nav.rememberPageListState
@@ -253,7 +254,10 @@ fun AboutScreen() {
                 start = 12.dp,
                 top = innerPadding.calculateTopPadding() + AppBarBlurOverlayDefaults.ExtraHeight + 10.dp,
                 end = 12.dp,
-                bottom = innerPadding.calculateBottomPadding() + 24.dp,
+                bottom = maxOf(
+                    innerPadding.calculateBottomPadding(),
+                    LocalDualPaneBottomBarClearance.current,
+                ) + 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

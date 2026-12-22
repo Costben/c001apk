@@ -13,6 +13,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -80,6 +81,7 @@ import app.awavenue.c001apk.ui.home.HomeScreen
 import app.awavenue.c001apk.ui.home.HomeTab
 import app.awavenue.c001apk.ui.history.HistoryScreen
 import app.awavenue.c001apk.ui.follow.FollowScreen
+import app.awavenue.c001apk.ui.layout.LocalDualPaneBottomBarHost
 import app.awavenue.c001apk.ui.layout.LocalScreenConfig
 import app.awavenue.c001apk.ui.message.MessageScreen
 import app.awavenue.c001apk.ui.nav.FFFListType
@@ -320,44 +322,49 @@ private fun MainContent(
         }
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        bottomBar = {
-            // The floating capsule paints its own glass; the Scaffold only reserves its height.
-            // It is measured in the system-app density so 显示大小 leaves the bar the size 相册's
-            // is, while every page inside keeps following that setting.
-            val barDensity = rememberChromeDensity()
-            // The bar leaves by placement alone: the Scaffold keeps reporting its height, so the
-            // pages below never relayout as the search page covers the bottom edge.
-            val barSlide by animateFloatAsState(
-                targetValue = if (searchOpen) 1f else 0f,
-                animationSpec = tween(SearchBarSlideMillis),
-                label = "search-bar-slide",
-            )
-            CompositionLocalProvider(
-                LocalBackdrop provides backdrop,
-                LocalDensity provides barDensity,
-                // Window-level material flashes on popup dismiss; use COUI's Compose glass engine against `backdrop`.
-                LocalPlatformBottomBarMaterialEnabled provides false,
-            ) {
-                var barOrigin by remember { mutableStateOf(Offset.Zero) }
-                var updateBallPos by remember { mutableStateOf<Pair<Offset, IntSize>?>(null) }
-                var badgeSize by remember { mutableStateOf(IntSize.Zero) }
+    val dualPaneBottomBarHost = LocalDualPaneBottomBarHost.current
+    val barSlide by animateFloatAsState(
+        targetValue = if (searchOpen) 1f else 0f,
+        animationSpec = tween(SearchBarSlideMillis),
+        label = "search-bar-slide",
+    )
+    val floatingBottomBarSlot: @Composable () -> Unit = {
+        // The floating capsule paints its own glass; the Scaffold only reserves its height.
+        // It is measured in the system-app density so 显示大小 leaves the bar the size 相册's
+        // is, while every page inside keeps following that setting.
+        val barDensity = rememberChromeDensity()
+        // The bar leaves by placement alone: the Scaffold keeps reporting its height, so the
+        // pages below never relayout as the search page covers the bottom edge.
+        // LocalBackdrop is supplied by the enclosing host so lifted dual-pane bars sample
+        // the combined backdrop when centered across both panes.
+        CompositionLocalProvider(
+            LocalDensity provides barDensity,
+            // Window-level material flashes on popup dismiss; use COUI's Compose glass engine against `backdrop`.
+            LocalPlatformBottomBarMaterialEnabled provides false,
+        ) {
+            var barOrigin by remember { mutableStateOf(Offset.Zero) }
+            var updateBallPos by remember { mutableStateOf<Pair<Offset, IntSize>?>(null) }
+            var badgeSize by remember { mutableStateOf(IntSize.Zero) }
 
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = maxOf(BottomFloatingNavigationBarDefaults.navigationBarPadding(), 14.dp))
-                        .onGloballyPositioned { barOrigin = it.positionInRoot() }
-                        .onSizeChanged { barHeightPx = it.height }
-                        // Sunk out of the window, so it paints nothing over the results and takes
-                        // no taps meant for them; an invisible bar left in place would still answer.
-                        .offset { IntOffset(0, (barSlide * (barHeightPx + 1)).roundToInt()) }
-                        // Once it is out of the window the glass has nothing to show, so the whole
-                        // bar stops drawing instead of sampling a backdrop nobody sees. Read at
-                        // draw time: the slide itself recomposes nothing.
-                        .drawWithContent { if (barSlide < 1f) drawContent() },
-                ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = maxOf(BottomFloatingNavigationBarDefaults.navigationBarPadding(), 14.dp))
+                    .onGloballyPositioned { barOrigin = it.positionInRoot() }
+                    .onSizeChanged {
+                        barHeightPx = it.height
+                        if (dualPaneBottomBarHost != null && it.height > 0) {
+                            dualPaneBottomBarHost.barHeightPx = it.height
+                        }
+                    }
+                    // Sunk out of the window, so it paints nothing over the results and takes
+                    // no taps meant for them; an invisible bar left in place would still answer.
+                    .offset { IntOffset(0, (barSlide * (barHeightPx + 1)).roundToInt()) }
+                    // Once it is out of the window the glass has nothing to show, so the whole
+                    // bar stops drawing instead of sampling a backdrop nobody sees. Read at
+                    // draw time: the slide itself recomposes nothing.
+                    .drawWithContent { if (barSlide < 1f) drawContent() },
+            ) {
                     // Both side slots stay configured, so the capsule keeps its width and stays in
                     // the middle whether a ball is out or not; a ball only melts out of the capsule
                     // into its slot, the way 相册's five-slot bar behaves. 筛选 takes the slot before
@@ -644,7 +651,41 @@ private fun MainContent(
                                 strokeWidth = strokeWidth,
                             )
                         }
-                    }
+                }
+            }
+        }
+    }
+    SideEffect {
+        if (dualPaneBottomBarHost != null) {
+            dualPaneBottomBarHost.content = floatingBottomBarSlot
+            dualPaneBottomBarHost.leftPaneBackdrop = backdrop
+            if (barHeightPx > 0 && dualPaneBottomBarHost.barHeightPx == 0) {
+                dualPaneBottomBarHost.barHeightPx = barHeightPx
+            }
+        }
+    }
+    DisposableEffect(dualPaneBottomBarHost) {
+        onDispose {
+            if (dualPaneBottomBarHost != null) {
+                dualPaneBottomBarHost.content = null
+                dualPaneBottomBarHost.leftPaneBackdrop = null
+                dualPaneBottomBarHost.barHeightPx = 0
+            }
+        }
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        bottomBar = {
+            if (dualPaneBottomBarHost != null) {
+                Spacer(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(with(LocalDensity.current) { dualPaneBottomBarHost.barHeightPx.toDp() }),
+                )
+            } else {
+                CompositionLocalProvider(LocalBackdrop provides backdrop) {
+                    floatingBottomBarSlot()
                 }
             }
         },
