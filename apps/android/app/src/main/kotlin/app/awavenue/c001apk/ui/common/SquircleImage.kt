@@ -104,11 +104,24 @@ internal fun SquircleAndroidBitmapCanvas(
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val rtl = layoutDirection == LayoutDirection.Rtl
-    val tlPx = with(density) { (if (rtl) topEnd else topStart).toPx().coerceAtLeast(0f) }
-    val trPx = with(density) { (if (rtl) topStart else topEnd).toPx().coerceAtLeast(0f) }
-    val brPx = with(density) { (if (rtl) bottomStart else bottomEnd).toPx().coerceAtLeast(0f) }
-    val blPx = with(density) { (if (rtl) bottomEnd else bottomStart).toPx().coerceAtLeast(0f) }
-    val exponent = weight.coerceAtLeast(2f)
+    val tlPx = with(density) { sanitizeSquircleCornerPx((if (rtl) topEnd else topStart).toPx()) }
+    val trPx = with(density) { sanitizeSquircleCornerPx((if (rtl) topStart else topEnd).toPx()) }
+    val brPx = with(density) { sanitizeSquircleCornerPx((if (rtl) bottomStart else bottomEnd).toPx()) }
+    val blPx = with(density) { sanitizeSquircleCornerPx((if (rtl) bottomEnd else bottomStart).toPx()) }
+    val exponent = sanitizeSquircleExponent(weight)
+    val semanticsModifier = if (contentDescription != null) {
+        Modifier.semantics {
+            this.contentDescription = contentDescription
+            this.role = Role.Image
+        }
+    } else {
+        Modifier
+    }
+
+    if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
+        Canvas(modifier = modifier.then(semanticsModifier)) {}
+        return
+    }
 
     val brush = remember(bitmap, contentScale, alignment, layoutDirection, tlPx, trPx, brPx, blPx, exponent) {
         SquircleBitmapShaderBrush(
@@ -121,17 +134,8 @@ internal fun SquircleAndroidBitmapCanvas(
         )
     }
 
-    val semanticsModifier = if (contentDescription != null) {
-        Modifier.semantics {
-            this.contentDescription = contentDescription
-            this.role = Role.Image
-        }
-    } else {
-        Modifier
-    }
-
     Canvas(modifier = modifier.then(semanticsModifier)) {
-        if (size.width <= 0f || size.height <= 0f || alpha <= 0f) return@Canvas
+        if (bitmap.isRecycled || size.width <= 0f || size.height <= 0f || alpha <= 0f) return@Canvas
         drawRect(brush = brush, alpha = alpha, colorFilter = colorFilter)
     }
 }
@@ -146,27 +150,45 @@ private class SquircleBitmapShaderBrush(
     private val exponent: Float,
 ) : ShaderBrush() {
     private val runtimeShader = RuntimeShader(SQUIRCLE_IMAGE_SHADER)
-    private val bitmapShader = BitmapShader(bitmap, Shader.TileMode.DECAL, Shader.TileMode.DECAL)
+    // Avoid TileMode.DECAL (which can render black on some drivers) and sample bilinearly
+    // since BitmapShader inside RuntimeShader defaults to nearest-neighbor.
+    private val bitmapShader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+        filterMode = BitmapShader.FILTER_MODE_LINEAR
+    }
     private val matrix = Matrix()
     private val effectiveSizes = FloatArray(4)
     private val blendWeights = FloatArray(4)
 
     override fun createShader(size: androidx.compose.ui.geometry.Size): Shader {
-        val bw = bitmap.width.toFloat().coerceAtLeast(1f)
-        val bh = bitmap.height.toFloat().coerceAtLeast(1f)
-        val srcSize = androidx.compose.ui.geometry.Size(bw, bh)
-        val scale = contentScale.computeScaleFactor(srcSize, size)
-        val scaledW = bw * scale.scaleX
-        val scaledH = bh * scale.scaleY
-        val offset = alignment.align(
-            size = IntSize(scaledW.roundToInt(), scaledH.roundToInt()),
-            space = IntSize(size.width.roundToInt(), size.height.roundToInt()),
-            layoutDirection = layoutDirection,
-        )
+        val placement = if (bitmap.isRecycled) {
+            null
+        } else {
+            resolveSquircleImagePlacement(
+                bitmapWidth = bitmap.width,
+                bitmapHeight = bitmap.height,
+                targetWidth = size.width,
+                targetHeight = size.height,
+                contentScale = contentScale,
+                alignment = alignment,
+                layoutDirection = layoutDirection,
+            )
+        }
         matrix.reset()
-        matrix.setScale(scale.scaleX, scale.scaleY)
-        matrix.postTranslate(offset.x.toFloat(), offset.y.toFloat())
-        bitmapShader.setLocalMatrix(matrix)
+        if (placement == null) {
+            bitmapShader.setLocalMatrix(matrix)
+            runtimeShader.setFloatUniform("contentBounds", 0f, 0f, 0f, 0f)
+        } else {
+            matrix.setScale(placement.scaleX, placement.scaleY)
+            matrix.postTranslate(placement.left, placement.top)
+            bitmapShader.setLocalMatrix(matrix)
+            runtimeShader.setFloatUniform(
+                "contentBounds",
+                placement.left,
+                placement.top,
+                placement.right,
+                placement.bottom,
+            )
+        }
 
         val halfMin = minOf(size.width, size.height) * 0.5f
         for (i in 0..3) {
@@ -184,22 +206,96 @@ private class SquircleBitmapShaderBrush(
     }
 }
 
+internal data class SquircleImagePlacement(
+    val scaleX: Float,
+    val scaleY: Float,
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+)
+
+internal fun resolveSquircleImagePlacement(
+    bitmapWidth: Int,
+    bitmapHeight: Int,
+    targetWidth: Float,
+    targetHeight: Float,
+    contentScale: ContentScale,
+    alignment: Alignment,
+    layoutDirection: LayoutDirection,
+): SquircleImagePlacement? {
+    if (
+        bitmapWidth <= 0 ||
+        bitmapHeight <= 0 ||
+        !targetWidth.isFinite() ||
+        !targetHeight.isFinite() ||
+        targetWidth <= 0f ||
+        targetHeight <= 0f
+    ) {
+        return null
+    }
+    val bw = bitmapWidth.toFloat()
+    val bh = bitmapHeight.toFloat()
+    val scale = contentScale.computeScaleFactor(
+        srcSize = androidx.compose.ui.geometry.Size(bw, bh),
+        dstSize = androidx.compose.ui.geometry.Size(targetWidth, targetHeight),
+    )
+    if (
+        !scale.scaleX.isFinite() ||
+        !scale.scaleY.isFinite() ||
+        scale.scaleX <= 0f ||
+        scale.scaleY <= 0f
+    ) {
+        return null
+    }
+    val scaledW = bw * scale.scaleX
+    val scaledH = bh * scale.scaleY
+    if (!scaledW.isFinite() || !scaledH.isFinite()) return null
+    val offset = alignment.align(
+        size = IntSize(scaledW.roundToInt(), scaledH.roundToInt()),
+        space = IntSize(targetWidth.roundToInt(), targetHeight.roundToInt()),
+        layoutDirection = layoutDirection,
+    )
+    val left = offset.x.toFloat()
+    val top = offset.y.toFloat()
+    return SquircleImagePlacement(
+        scaleX = scale.scaleX,
+        scaleY = scale.scaleY,
+        left = left,
+        top = top,
+        right = left + scaledW,
+        bottom = top + scaledH,
+    )
+}
+
+internal fun sanitizeSquircleCornerPx(radiusPx: Float): Float =
+    if (radiusPx.isFinite()) radiusPx.coerceAtLeast(0f) else 0f
+
+internal fun sanitizeSquircleExponent(weight: Float): Float =
+    (if (weight.isFinite()) weight else SquircleDefaults.Weight).coerceAtLeast(2f)
+
 private const val CIRCLE_BLEND_START = 0.7853982f // pi / 4
 
-private fun circleBlendWeight(tile: Float, halfMin: Float): Float {
+internal fun circleBlendWeight(tile: Float, halfMin: Float): Float {
     val threshold = halfMin * CIRCLE_BLEND_START
     val range = halfMin - threshold
     return if (range <= 0f) 1f else ((tile - threshold) / range).coerceIn(0f, 1f)
 }
 
-private const val SQUIRCLE_IMAGE_SHADER = """
+internal const val SQUIRCLE_IMAGE_SHADER = """
 uniform shader image;
 uniform float2 size;
+uniform float4 contentBounds;
 uniform float4 cornerSizes;
 uniform float4 blendWeights;
 uniform float exponent;
 
 half4 main(float2 coord) {
+    // Replicate decal clipping manually so TileMode.CLAMP never smears edge pixels in Fit/Inside.
+    if (coord.x < contentBounds.x || coord.x >= contentBounds.z ||
+        coord.y < contentBounds.y || coord.y >= contentBounds.w) {
+        return half4(0.0);
+    }
     half4 color = image.eval(coord);
     float dxL = coord.x;
     float dxR = size.x - coord.x;
@@ -232,6 +328,6 @@ half4 main(float2 coord) {
     float squircleSdf = ((px + py - 1.0) / gradLen) * cornerSize;
     float circleSdf = length(float2(qx, qy)) - cornerSize;
     float dist = mix(squircleSdf, circleSdf, blendWeight);
-    return color * half(smoothstep(0.5, -0.5, dist));
+    return color * half(1.0 - smoothstep(-0.5, 0.5, dist));
 }
 """
