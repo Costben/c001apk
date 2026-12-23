@@ -155,6 +155,8 @@ import io.github.suqi8.coui.kmp.basic.AppBarBlurOverlayDefaults
 import io.github.suqi8.coui.kmp.basic.ListDetailViewDefaults
 import io.github.suqi8.coui.kmp.basic.LocalPlatformBottomBarMaterialEnabled
 import io.github.suqi8.coui.kmp.basic.Scaffold
+import io.github.suqi8.coui.kmp.basic.ScrollToTopBlocker
+import io.github.suqi8.coui.kmp.basic.ScrollToTopPage
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.squircle.SquircleShape
@@ -301,6 +303,7 @@ fun AppNavHost(
     val paneEntries = layers.paneEntries
     val paneEntry = layers.paneEntries.lastOrNull()
     val pageOverlay = layers.pageOverlay
+    val currentPageOverlay by rememberUpdatedState(pageOverlay)
     LaunchedEffect(paneEntry == null) {
         if (paneEntry == null && readingSidebar.hidden) readingSidebar.show()
     }
@@ -1172,16 +1175,20 @@ fun AppNavHost(
                                 offset = pageOffset,
                                 exiting = { entry.popped || entryGesture() < 1f },
                             ) {
-                                LeavingPage(entry, leavingEntries) {
-                                    // Overlay sheets and dialogs draw in the outermost COUI Scaffold
-                                    // above them. Several screens place theirs beside, not inside,
-                                    // their own Scaffold, so every route gets a transparent host that
-                                    // catches them.
-                                    Scaffold(
-                                        containerColor = Color.Transparent,
-                                        contentWindowInsets = WindowInsets(0),
-                                    ) {
-                                        Box(Modifier.fillMaxSize()) { RouteHost(entry.route) }
+                                // Only the active top overlay attaches to the shared ScrollToTopController;
+                                // covered or exiting routes detach so they cannot hijack scroll-to-top.
+                                ScrollToTopPage(active = entry === currentPageOverlay) {
+                                    LeavingPage(entry, leavingEntries) {
+                                        // Overlay sheets and dialogs draw in the outermost COUI Scaffold
+                                        // above them. Several screens place theirs beside, not inside,
+                                        // their own Scaffold, so every route gets a transparent host that
+                                        // catches them.
+                                        Scaffold(
+                                            containerColor = Color.Transparent,
+                                            contentWindowInsets = WindowInsets(0),
+                                        ) {
+                                            Box(Modifier.fillMaxSize()) { RouteHost(entry.route) }
+                                        }
                                     }
                                 }
                             }
@@ -1194,6 +1201,7 @@ fun AppNavHost(
                     }
                 }
             }
+            ScrollToTopBlocker(active = imageOverlay != null)
             AnimatedContent(
                 targetState = imageOverlay,
                 transitionSpec = {
@@ -1568,11 +1576,13 @@ private fun ComposedRevealedRoute(entry: BackStackEntry, modifier: Modifier = Mo
         LocalCurrentBackStackEntry provides entry,
     ) {
         Box(Modifier.fillMaxSize().then(modifier)) {
-            Scaffold(
-                containerColor = Color.Transparent,
-                contentWindowInsets = WindowInsets(0),
-            ) {
-                Box(Modifier.fillMaxSize()) { RouteHost(entry.route) }
+            ScrollToTopPage(active = false) {
+                Scaffold(
+                    containerColor = Color.Transparent,
+                    contentWindowInsets = WindowInsets(0),
+                ) {
+                    Box(Modifier.fillMaxSize()) { RouteHost(entry.route) }
+                }
             }
         }
     }
