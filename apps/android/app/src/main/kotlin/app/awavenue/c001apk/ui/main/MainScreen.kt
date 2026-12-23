@@ -106,7 +106,6 @@ import io.github.suqi8.coui.kmp.basic.ListPopupColumn
 import io.github.suqi8.coui.kmp.basic.LocalPlatformBottomBarMaterialEnabled
 import io.github.suqi8.coui.kmp.basic.PopupPositionProvider
 import io.github.suqi8.coui.kmp.basic.Scaffold
-import io.github.suqi8.coui.kmp.basic.ScrollToTopBlocker
 import io.github.suqi8.coui.kmp.basic.ScrollToTopPage
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
@@ -690,128 +689,132 @@ private fun MainContent(
             }
         },
     ) { padding ->
-        ScrollToTopBlocker(active = coveredByOverlay)
-        CompositionLocalProvider(LocalAppFilter provides appFilter, LocalMainPager provides pagerState) {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    // Each active tab records its own scrolling content into `backdrop`, so the
-                    // bottom bar samples the page directly without re-recording the tab's top bar
-                    // and nested backdrop a second time on every frame.
-                    .graphicsLayer { alpha = fade.value },
-                userScrollEnabled = false,
-                beyondViewportPageCount = bottomEntries.size.coerceAtMost(4),
-                key = { page -> bottomEntries.getOrNull(page)?.name ?: "tail-$page" },
-            ) { page ->
-                val entry = bottomEntries.getOrNull(page) ?: BottomBarEntry.Home
-                val tabBackdrop = if (page == pagerState.currentPage) backdrop else null
-                val entryReturnTop = returnTops.getValue(entry)
-                ScrollToTopPage(active = page == pagerState.settledPage) {
-                    when (entry) {
-                        BottomBarEntry.Home -> HomeScreen(
-                            outerPadding = padding,
-                            pagerState = homePagerState,
-                            returnTop = entryReturnTop,
-                            barSlot = page,
-                            onSearchExpandedChange = { homeSearchOpen = it },
-                            contentBackdrop = tabBackdrop,
-                        )
-                        BottomBarEntry.Follow -> FollowScreen(
-                            outerPadding = padding,
-                            returnTop = entryReturnTop,
-                            barSlot = page,
-                            onSearchExpandedChange = { followSearchOpen = it },
-                            contentBackdrop = tabBackdrop,
-                        )
-                        BottomBarEntry.Mine -> MessageScreen(
-                            outerPadding = padding,
-                            barSlot = page,
-                            contentBackdrop = tabBackdrop,
-                        )
-                        BottomBarEntry.Notifications -> NotificationScreen(
-                            type = NotificationType.System,
-                            title = "通知",
-                            showShortcuts = true,
-                            outerPadding = padding,
-                            contentBackdrop = tabBackdrop,
-                            showBackButton = false,
-                            returnTop = entryReturnTop,
-                            barSlot = page,
-                        )
-                        BottomBarEntry.LocalFav -> HistoryScreen(
-                            type = HistoryType.Fav,
-                            outerPadding = padding,
-                            contentBackdrop = tabBackdrop,
-                            showBackButton = false,
-                            returnTop = entryReturnTop,
-                            barSlot = page,
-                        )
-                        BottomBarEntry.CloudFav -> FFFListScreen(
-                            type = FFFListType.Collection,
-                            uid = null,
-                            id = null,
-                            title = null,
-                            outerPadding = padding,
-                            contentBackdrop = tabBackdrop,
-                            showBackButton = false,
-                            returnTop = entryReturnTop,
-                            barSlot = page,
-                        )
-                        BottomBarEntry.History -> HistoryScreen(
-                            type = HistoryType.History,
-                            outerPadding = padding,
-                            contentBackdrop = tabBackdrop,
-                            showBackButton = false,
-                            returnTop = entryReturnTop,
-                            barSlot = page,
-                        )
-                        BottomBarEntry.Drafts -> DraftsScreen(
-                            outerPadding = padding,
-                            contentBackdrop = tabBackdrop,
-                            showBackButton = false,
-                            returnTop = entryReturnTop,
-                            barSlot = page,
-                        )
-                        BottomBarEntry.Downloads -> DownloadManagerScreen(
-                            outerPadding = padding,
-                            contentBackdrop = tabBackdrop,
-                            showBackButton = false,
-                            returnTop = entryReturnTop,
-                            barSlot = page,
-                        )
-                        BottomBarEntry.AppUpdate -> AppUpdateScreen(
-                            outerPadding = padding,
-                            contentBackdrop = tabBackdrop,
-                            showBackButton = false,
-                            returnTop = entryReturnTop,
-                            barSlot = page,
-                        )
-                        BottomBarEntry.Settings -> SettingsScreen(
-                            outerPadding = padding,
-                            contentBackdrop = tabBackdrop,
-                            showBackButton = false,
-                            returnTop = entryReturnTop,
-                            barSlot = page,
-                        )
+        // Detach the underlying tabs from the shared root ScrollToTopController instead of
+        // calling ScrollToTopBlocker, which would increment blockerCount and disable tap-to-top
+        // on every overlay route pushed over MainScreen.
+        ScrollToTopPage(active = !coveredByOverlay) {
+            CompositionLocalProvider(LocalAppFilter provides appFilter, LocalMainPager provides pagerState) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // Each active tab records its own scrolling content into `backdrop`, so the
+                        // bottom bar samples the page directly without re-recording the tab's top bar
+                        // and nested backdrop a second time on every frame.
+                        .graphicsLayer { alpha = fade.value },
+                    userScrollEnabled = false,
+                    beyondViewportPageCount = bottomEntries.size.coerceAtMost(4),
+                    key = { page -> bottomEntries.getOrNull(page)?.name ?: "tail-$page" },
+                ) { page ->
+                    val entry = bottomEntries.getOrNull(page) ?: BottomBarEntry.Home
+                    val tabBackdrop = if (page == pagerState.currentPage) backdrop else null
+                    val entryReturnTop = returnTops.getValue(entry)
+                    ScrollToTopPage(active = page == pagerState.settledPage) {
+                        when (entry) {
+                            BottomBarEntry.Home -> HomeScreen(
+                                outerPadding = padding,
+                                pagerState = homePagerState,
+                                returnTop = entryReturnTop,
+                                barSlot = page,
+                                onSearchExpandedChange = { homeSearchOpen = it },
+                                contentBackdrop = tabBackdrop,
+                            )
+                            BottomBarEntry.Follow -> FollowScreen(
+                                outerPadding = padding,
+                                returnTop = entryReturnTop,
+                                barSlot = page,
+                                onSearchExpandedChange = { followSearchOpen = it },
+                                contentBackdrop = tabBackdrop,
+                            )
+                            BottomBarEntry.Mine -> MessageScreen(
+                                outerPadding = padding,
+                                barSlot = page,
+                                contentBackdrop = tabBackdrop,
+                            )
+                            BottomBarEntry.Notifications -> NotificationScreen(
+                                type = NotificationType.System,
+                                title = "通知",
+                                showShortcuts = true,
+                                outerPadding = padding,
+                                contentBackdrop = tabBackdrop,
+                                showBackButton = false,
+                                returnTop = entryReturnTop,
+                                barSlot = page,
+                            )
+                            BottomBarEntry.LocalFav -> HistoryScreen(
+                                type = HistoryType.Fav,
+                                outerPadding = padding,
+                                contentBackdrop = tabBackdrop,
+                                showBackButton = false,
+                                returnTop = entryReturnTop,
+                                barSlot = page,
+                            )
+                            BottomBarEntry.CloudFav -> FFFListScreen(
+                                type = FFFListType.Collection,
+                                uid = null,
+                                id = null,
+                                title = null,
+                                outerPadding = padding,
+                                contentBackdrop = tabBackdrop,
+                                showBackButton = false,
+                                returnTop = entryReturnTop,
+                                barSlot = page,
+                            )
+                            BottomBarEntry.History -> HistoryScreen(
+                                type = HistoryType.History,
+                                outerPadding = padding,
+                                contentBackdrop = tabBackdrop,
+                                showBackButton = false,
+                                returnTop = entryReturnTop,
+                                barSlot = page,
+                            )
+                            BottomBarEntry.Drafts -> DraftsScreen(
+                                outerPadding = padding,
+                                contentBackdrop = tabBackdrop,
+                                showBackButton = false,
+                                returnTop = entryReturnTop,
+                                barSlot = page,
+                            )
+                            BottomBarEntry.Downloads -> DownloadManagerScreen(
+                                outerPadding = padding,
+                                contentBackdrop = tabBackdrop,
+                                showBackButton = false,
+                                returnTop = entryReturnTop,
+                                barSlot = page,
+                            )
+                            BottomBarEntry.AppUpdate -> AppUpdateScreen(
+                                outerPadding = padding,
+                                contentBackdrop = tabBackdrop,
+                                showBackButton = false,
+                                returnTop = entryReturnTop,
+                                barSlot = page,
+                            )
+                            BottomBarEntry.Settings -> SettingsScreen(
+                                outerPadding = padding,
+                                contentBackdrop = tabBackdrop,
+                                showBackButton = false,
+                                returnTop = entryReturnTop,
+                                barSlot = page,
+                            )
+                        }
                     }
                 }
-            }
 
-            AppFilterSearchPanel(
-                filter = appFilter,
-                backdrop = backdrop,
-                modifier = Modifier.fillMaxSize(),
-            )
-
-            // Inside the Scaffold: COUI overlays only draw in a Scaffold that encloses them.
-            AutomaticUpdateCheck()
-            if (compose) {
-                ReplyComposerSheet(
-                    target = ReplyTarget(),
-                    onDismiss = { compose = false },
-                    onPosted = { compose = false },
+                AppFilterSearchPanel(
+                    filter = appFilter,
+                    backdrop = backdrop,
+                    modifier = Modifier.fillMaxSize(),
                 )
+
+                // Inside the Scaffold: COUI overlays only draw in a Scaffold that encloses them.
+                AutomaticUpdateCheck()
+                if (compose) {
+                    ReplyComposerSheet(
+                        target = ReplyTarget(),
+                        onDismiss = { compose = false },
+                        onPosted = { compose = false },
+                    )
+                }
             }
         }
     }
