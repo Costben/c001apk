@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -105,6 +107,7 @@ import io.github.suqi8.coui.kmp.basic.EmptyState
 import io.github.suqi8.coui.kmp.basic.Icon
 import app.awavenue.c001apk.ui.common.TopBarIconButton
 import io.github.suqi8.coui.kmp.basic.InfiniteProgressIndicator
+import io.github.suqi8.coui.kmp.basic.LocalScrollToTopController
 import io.github.suqi8.coui.kmp.basic.ListDetailViewDefaults
 import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
@@ -155,6 +158,7 @@ fun FeedDetailScreen(id: String, preview: Entity? = null, replyId: String = "") 
         mode = app.settings.wideFeedLayoutMode,
     )
     BindScrollToTop(listState)
+    val scrollToTopController = LocalScrollToTopController.current
     val scope = rememberCoroutineScope()
 
     var menuOpen by remember { mutableStateOf(false) }
@@ -225,6 +229,9 @@ fun FeedDetailScreen(id: String, preview: Entity? = null, replyId: String = "") 
         topBar = {
             CompositionLocalProvider(LocalBackdrop provides backdrop) {
                 SmallTopAppBar(
+                    modifier = Modifier.pointerInput(Unit) {
+                        detectTapGestures(onDoubleTap = { scrollToTopController.triggerScrollToTop() })
+                    },
                     title = when {
                         scrolledPastHeader -> viewModel.feedUsername
                         viewModel.feed == null -> preview?.string("feedTypeName").orEmpty()
