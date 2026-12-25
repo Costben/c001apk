@@ -105,13 +105,13 @@ private val PROJECT_REFERENCES = listOf(
     AboutRef(
         title = "c001apk-flutter",
         summary = "bggRGjQaUbCoE/c001apk-flutter · 上游 Flutter 客户端项目",
-        status = "GitHub",
+        status = "AGPL-3.0",
         url = Protocol.URL_UPSTREAM,
     ),
     AboutRef(
         title = "c001apk",
         summary = "KiritoXDone/c001apk · 功能逻辑与大屏布局参考",
-        status = "GitHub",
+        status = "AGPL-3.0",
         url = "https://github.com/KiritoXDone/c001apk",
     ),
     AboutRef(
@@ -305,6 +305,13 @@ fun AboutScreen() {
                         statusText = "GitHub",
                         cardListPosition = CardListPosition.Head,
                         onClick = rememberHapticClick { context.openBrowser(Protocol.URL_SOURCE_CODE) },
+                    )
+                    ArrowPreference(
+                        title = "开源协议",
+                        summary = "GNU Affero General Public License v3.0",
+                        statusText = "AGPL-3.0",
+                        cardListPosition = CardListPosition.Middle,
+                        onClick = rememberHapticClick { context.openBrowser("${Protocol.URL_SOURCE_CODE}/blob/main/LICENSE") },
                     )
                     ArrowPreference(
                         title = "检查更新",
