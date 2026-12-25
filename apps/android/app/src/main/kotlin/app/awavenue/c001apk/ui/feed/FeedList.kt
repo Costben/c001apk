@@ -55,6 +55,7 @@ import app.awavenue.c001apk.ui.nav.LocalFeedStaggeredGridState
 import app.awavenue.c001apk.ui.nav.rememberPageListState
 import app.awavenue.c001apk.ui.nav.rememberPageStaggeredGridState
 import io.github.suqi8.coui.kmp.basic.BindScrollToTop
+import io.github.suqi8.coui.kmp.basic.smoothScrollToTop
 import io.github.suqi8.coui.kmp.basic.EmptyState
 import io.github.suqi8.coui.kmp.basic.InfiniteProgressIndicator
 import io.github.suqi8.coui.kmp.basic.ScrollBehavior
@@ -218,15 +219,9 @@ fun FeedList(
         LaunchedEffect(listState, gridState, returnTop, useMultiColumnGrid) {
             returnTop.events.collect {
                 if (useMultiColumnGrid) {
-                    if (gridState.firstVisibleItemIndex > 20) {
-                        gridState.scrollToItem(20)
-                    }
-                    gridState.animateScrollToItem(0)
+                    gridState.smoothScrollToTop()
                 } else {
-                    if (listState.firstVisibleItemIndex > 20) {
-                        listState.scrollToItem(20)
-                    }
-                    listState.animateScrollToItem(0)
+                    listState.smoothScrollToTop()
                 }
             }
         }

@@ -70,6 +70,7 @@ import io.github.suqi8.coui.kmp.basic.InfiniteProgressIndicator
 import io.github.suqi8.coui.kmp.basic.ScrollBehavior
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextButton
+import io.github.suqi8.coui.kmp.basic.smoothScrollToTop
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.overScrollVertical
 import kotlinx.coroutines.coroutineScope
@@ -191,7 +192,7 @@ fun LocalFollowFeed(
                     launch {
                         animate(scrollBehavior.state.heightOffset, 0f) { value, _ -> scrollBehavior.state.heightOffset = value }
                     }
-                    if (useMultiColumnGrid) gridState.animateScrollToItem(0) else listState.animateScrollToItem(0)
+                    if (useMultiColumnGrid) gridState.smoothScrollToTop() else listState.smoothScrollToTop()
                 }
             }
         }

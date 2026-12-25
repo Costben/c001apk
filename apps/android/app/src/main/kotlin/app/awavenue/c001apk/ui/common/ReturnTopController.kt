@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import io.github.suqi8.coui.kmp.basic.smoothScrollToTop
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
@@ -48,6 +49,6 @@ fun Modifier.returnTopOnClick(
         enabled = enabled,
         onClickLabel = "回到顶部",
     ) {
-        scope.launch { listState.animateScrollToItem(0) }
+        scope.launch { listState.smoothScrollToTop() }
     }
 }
