@@ -283,12 +283,17 @@ object GitHubReleaseMatcher {
     private val json = Json { ignoreUnknownKeys = true }
     private val REPO_SEGMENT = Regex("""^[A-Za-z0-9_.-]+$""")
     private val PRE_RELEASE_TOKENS = listOf("dev", "nightly", "snapshot", "pre", "alpha", "beta", "rc")
-    private val KNOWN_ABI_PATTERNS = listOf(
-        "arm64-v8a" to listOf("arm64-v8a", "arm64_v8a", "aarch64", "arm64"),
-        "armeabi-v7a" to listOf("armeabi-v7a", "armeabi_v7a", "armeabi", "armv7", "v7a", "arm32"),
-        "x86_64" to listOf("x86_64", "x86-64", "amd64", "x64"),
-        "x86" to listOf("x86", "i686"),
+    private val DEBUG_OR_UNSIGNED_REGEX = tokenRegex("debug", "unsigned")
+    private val UNIVERSAL_REGEX = tokenRegex("universal", "all", "noarch")
+    private val KNOWN_ABI_REGEXES = listOf(
+        "arm64-v8a" to tokenRegex("arm64-v8a", "arm64_v8a", "arm64v8a", "aarch64", "arm64", "armv8a", "armv8", "v8a"),
+        "armeabi-v7a" to tokenRegex("armeabi-v7a", "armeabi_v7a", "armeabiv7a", "armeabi", "armv7a", "armv7", "v7a", "arm32"),
+        "x86_64" to tokenRegex("x86_64", "x86-64", "x8664", "amd64", "x64"),
+        "x86" to tokenRegex("x86(?![_-]?64)", "i686", "i386"),
     )
+
+    private fun tokenRegex(vararg tokens: String): Regex =
+        Regex("""(?:^|[^a-z0-9])(?:${tokens.joinToString("|")})(?:$|[^a-z0-9])""")
 
     /** Normalizes `owner/repo` or `https://github.com/owner/repo/...` into `owner/repo`. */
     fun normalizeRepo(raw: String): String? {
@@ -408,11 +413,11 @@ object GitHubReleaseMatcher {
     private fun scoreAsset(fileName: String, deviceAbis: List<String>): Int {
         val lower = fileName.lowercase(Locale.ROOT)
         var score = 0
-        if ("debug" in lower || "unsigned" in lower) score -= 40
-        if ("universal" in lower || "all" in lower) score += 25
+        if (DEBUG_OR_UNSIGNED_REGEX.containsMatchIn(lower)) score -= 40
+        if (UNIVERSAL_REGEX.containsMatchIn(lower)) score += 25
 
-        val matchedAbis = KNOWN_ABI_PATTERNS.filter { (_, tokens) ->
-            tokens.any { token -> lower.contains(token) }
+        val matchedAbis = KNOWN_ABI_REGEXES.filter { (_, regex) ->
+            regex.containsMatchIn(lower)
         }.map { it.first }
 
         if (matchedAbis.isEmpty()) {
