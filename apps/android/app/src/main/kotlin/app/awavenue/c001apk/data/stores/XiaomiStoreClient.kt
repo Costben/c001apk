@@ -26,6 +26,7 @@ class XiaomiStoreClient(
     baseClient: OkHttpClient,
     private val instanceId: String = randomHex(16),
     private val oaId: String = randomHex(16),
+    private val supportedAbis: () -> List<String> = ::deviceSupportedAbis,
 ) : StoreClient {
     override val source: StoreSource = StoreSource.XIAOMI
 
@@ -315,10 +316,10 @@ class XiaomiStoreClient(
         )
     }
 
-    private fun commonParams(): Map<String, String> = mapOf(
+    internal fun commonParams(): Map<String, String> = mapOf(
         "activedTimeInterval" to "1",
         "co" to "CN",
-        "cpuArchitecture" to "arm64-v8a",
+        "cpuArchitecture" to primaryDeviceAbi(supportedAbis()),
         "device" to "popsicle",
         "deviceType" to "0",
         "installDay" to "1",

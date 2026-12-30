@@ -507,6 +507,296 @@ class StoreProtocolsTest {
     }
 
     @Test
+    fun fdroidPicksCompatibleArm64VersionAndFiltersIncompatibleAbisAndSdk() {
+        val rawIndex = """
+            {
+              "apps": [
+                {
+                  "packageName": "com.carriez.flutter_hbb",
+                  "suggestedVersionCode": "105050003",
+                  "lastUpdated": 1700005000000,
+                  "localized": {
+                    "en-US": {"name": "RustDesk"}
+                  }
+                },
+                {
+                  "packageName": "org.example.reversed",
+                  "suggestedVersionCode": "102",
+                  "lastUpdated": 1700005000000,
+                  "localized": {
+                    "en-US": {"name": "Reversed"}
+                  }
+                },
+                {
+                  "packageName": "org.example.sdk",
+                  "suggestedVersionCode": "30",
+                  "lastUpdated": 1700005000000,
+                  "localized": {
+                    "en-US": {"name": "SdkApp"}
+                  }
+                },
+                {
+                  "packageName": "org.example.samecode",
+                  "suggestedVersionCode": "50",
+                  "lastUpdated": 1700005000000,
+                  "localized": {
+                    "en-US": {"name": "SameCode"}
+                  }
+                }
+              ],
+              "packages": {
+                "com.carriez.flutter_hbb": [
+                  {
+                    "versionName": "1.6.0-beta",
+                    "versionCode": 106000002,
+                    "apkName": "rustdesk_106000002_arm64.apk",
+                    "size": 30000000,
+                    "nativecode": ["arm64-v8a"],
+                    "signer": "SIG"
+                  },
+                  {
+                    "versionName": "1.5.5",
+                    "versionCode": 105050003,
+                    "apkName": "rustdesk_105050003_x86_64.apk",
+                    "size": 28800000,
+                    "nativecode": ["x86_64"],
+                    "signer": "SIG"
+                  },
+                  {
+                    "versionName": "1.5.5",
+                    "versionCode": 105050002,
+                    "apkName": "rustdesk_105050002_arm64.apk",
+                    "size": 29000000,
+                    "nativecode": ["arm64-v8a"],
+                    "minSdkVersion": 21,
+                    "signer": "SIG"
+                  },
+                  {
+                    "versionName": "1.5.5",
+                    "versionCode": 105050001,
+                    "apkName": "rustdesk_105050001_armv7.apk",
+                    "size": 25000000,
+                    "nativecode": ["armeabi-v7a"],
+                    "minSdkVersion": 21,
+                    "signer": "SIG"
+                  },
+                  {
+                    "versionName": "1.5.4",
+                    "versionCode": 105040003,
+                    "apkName": "rustdesk_105040003_x86_64.apk",
+                    "size": 28000000,
+                    "nativecode": ["x86_64"],
+                    "signer": "SIG"
+                  },
+                  {
+                    "versionName": "1.5.4",
+                    "versionCode": 105040001,
+                    "apkName": "rustdesk_105040001_armv7.apk",
+                    "size": 24500000,
+                    "nativecode": ["armeabi-v7a"],
+                    "signer": "SIG"
+                  }
+                ],
+                "org.example.reversed": [
+                  {
+                    "versionName": "1.0.0",
+                    "versionCode": 102,
+                    "apkName": "rev_v7a.apk",
+                    "nativecode": ["armeabi-v7a"],
+                    "signer": "SIG"
+                  },
+                  {
+                    "versionName": "1.0.0",
+                    "versionCode": 101,
+                    "apkName": "rev_arm64.apk",
+                    "nativecode": ["arm64-v8a"],
+                    "signer": "SIG"
+                  }
+                ],
+                "org.example.sdk": [
+                  {
+                    "versionName": "3.0",
+                    "versionCode": 30,
+                    "apkName": "sdk30.apk",
+                    "minSdkVersion": 36,
+                    "signer": "SIG"
+                  },
+                  {
+                    "versionName": "2.0",
+                    "versionCode": 20,
+                    "apkName": "sdk20.apk",
+                    "minSdkVersion": 24,
+                    "maxSdkVersion": 35,
+                    "signer": "SIG"
+                  }
+                ],
+                "org.example.samecode": [
+                  {
+                    "versionName": "5.0",
+                    "versionCode": 50,
+                    "apkName": "same_x86_64.apk",
+                    "nativecode": ["x86_64"],
+                    "signer": "SIG"
+                  },
+                  {
+                    "versionName": "5.0",
+                    "versionCode": 50,
+                    "apkName": "same_arm64.apk",
+                    "nativecode": ["arm64-v8a"],
+                    "signer": "SIG"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val parsed = FDroidIndexParser.parse(StringReader(rawIndex), "https://mirror.nju.edu.cn/fdroid/repo")
+        val rustdesk = FDroidIndexParser.decode(FDroidIndexParser.encode(parsed.find("com.carriez.flutter_hbb")!!))
+        assertEquals(105050003L, rustdesk.suggestedVersionCode)
+        assertEquals(105050002L, rustdesk.pickBestVersion(listOf("arm64-v8a", "armeabi-v7a"), sdkInt = 35)?.versionCode)
+        assertEquals(105050001L, rustdesk.pickBestVersion(listOf("armeabi-v7a"), sdkInt = 35)?.versionCode)
+        assertEquals(105050003L, rustdesk.pickBestVersion(listOf("x86_64"), sdkInt = 35)?.versionCode)
+        assertEquals(null, rustdesk.pickBestVersion(listOf("mips"), sdkInt = 35))
+
+        val history = rustdesk.compatibleHistoryVersions(listOf("arm64-v8a", "armeabi-v7a"), sdkInt = 35)
+        assertEquals(listOf(106000002L, 105050002L, 105040001L), history.map { it.versionCode })
+
+        val reversed = FDroidIndexParser.decode(FDroidIndexParser.encode(parsed.find("org.example.reversed")!!))
+        assertEquals("rev_arm64.apk", reversed.pickBestVersion(listOf("arm64-v8a", "armeabi-v7a"))?.apkName)
+
+        val sdkApp = FDroidIndexParser.decode(FDroidIndexParser.encode(parsed.find("org.example.sdk")!!))
+        assertEquals(20L, sdkApp.pickBestVersion(listOf("arm64-v8a"), sdkInt = 34)?.versionCode)
+        assertEquals(30L, sdkApp.pickBestVersion(listOf("arm64-v8a"), sdkInt = 36)?.versionCode)
+
+        val sameCode = FDroidIndexParser.decode(FDroidIndexParser.encode(parsed.find("org.example.samecode")!!))
+        assertEquals(2, sameCode.versions.size)
+        assertEquals("same_arm64.apk", sameCode.pickBestVersion(listOf("arm64-v8a"))?.apkName)
+    }
+
+    @Test
+    fun fdroidRepoClientUsesDeviceAbisForCheckLookupAndResolve() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("fdroid-abi-test").toFile()
+        try {
+            val baseUrl = "https://mirror.nju.edu.cn/fdroid/repo"
+            val rawIndex = """
+                {
+                  "apps": [
+                    {
+                      "packageName": "com.carriez.flutter_hbb",
+                      "suggestedVersionCode": "105050003",
+                      "lastUpdated": 1700005000000,
+                      "localized": {"en-US": {"name": "RustDesk"}}
+                    }
+                  ],
+                  "packages": {
+                    "com.carriez.flutter_hbb": [
+                      {
+                        "versionName": "1.5.5",
+                        "versionCode": 105050003,
+                        "apkName": "rustdesk_x86_64.apk",
+                        "size": 28800000,
+                        "hashType": "sha256",
+                        "hash": "${"c".repeat(64)}",
+                        "signer": "${"s".repeat(64)}",
+                        "nativecode": ["x86_64"]
+                      },
+                      {
+                        "versionName": "1.5.5",
+                        "versionCode": 105050002,
+                        "apkName": "rustdesk_arm64.apk",
+                        "size": 29000000,
+                        "hashType": "sha256",
+                        "hash": "${"a".repeat(64)}",
+                        "signer": "${"s".repeat(64)}",
+                        "nativecode": ["arm64-v8a"]
+                      }
+                    ]
+                  }
+                }
+            """.trimIndent()
+            val index = FDroidIndexParser.parse(StringReader(rawIndex), baseUrl)
+            val cacheDir = java.io.File(tempRoot, "store_indexes/fdroid").apply { mkdirs() }
+            java.io.File(cacheDir, "index-v4.jsonl").writeText(
+                index.apps.joinToString("\n", postfix = "\n") { FDroidIndexParser.encode(it) },
+            )
+            val now = 1_700_000_000_000L
+            java.io.File(cacheDir, "index.meta").apply {
+                writeText("1700000000000\n$baseUrl")
+                setLastModified(now)
+            }
+
+            val client = FDroidRepoClient(
+                config = FDroidRepoClient.FDROID_CONFIG,
+                baseClient = OkHttpClient(),
+                cacheRoot = tempRoot,
+                clock = { now },
+                supportedAbis = { listOf("arm64-v8a", "armeabi-v7a") },
+                sdkInt = { 35 },
+            )
+
+            // Installed GitHub arm64 build (2073): must pick arm64 (105050002), not x86_64 (105050003).
+            val updates = kotlinx.coroutines.runBlocking {
+                client.checkUpdates(listOf(StorePackage("com.carriez.flutter_hbb", 2073L, "1.5.5")))
+            }
+            assertEquals(1, updates.size)
+            assertEquals(105050002L, updates[0].versionCode)
+            assertEquals("$baseUrl/rustdesk_arm64.apk", updates[0].downloadUrl)
+            assertEquals("arm64-v8a", updates[0].metadata["nativeCode"])
+
+            // Already on F-Droid arm64 (105050002): must NOT prompt upgrading to x86_64 (105050003).
+            val none = kotlinx.coroutines.runBlocking {
+                client.checkUpdates(listOf(StorePackage("com.carriez.flutter_hbb", 105050002L, "1.5.5")))
+            }
+            assertTrue(none.isEmpty())
+
+            val download = kotlinx.coroutines.runBlocking {
+                client.resolveDownload(updates[0], StorePackage("com.carriez.flutter_hbb", 2073L, "1.5.5"))
+            }
+            assertEquals("$baseUrl/rustdesk_arm64.apk", download.url)
+            assertEquals("a".repeat(64), download.expectedDigest)
+
+            val history = kotlinx.coroutines.runBlocking { client.lookupHistory("com.carriez.flutter_hbb") }
+            assertEquals(listOf(105050002L), history.map { it.versionCode })
+            assertEquals("arm64-v8a", history[0].metadata["nativeCode"])
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun storeClientsUseDynamicDeviceAbis() {
+        assertEquals("arm64-v8a", primaryDeviceAbi(listOf("arm64-v8a", "armeabi-v7a")))
+        assertEquals("armeabi-v7a", primaryDeviceAbi(listOf("armeabi-v7a")))
+        assertTrue(is64BitAbiList(listOf("arm64-v8a", "armeabi-v7a")))
+        assertTrue(is64BitAbiList(listOf("x86_64")))
+        assertFalse(is64BitAbiList(listOf("armeabi-v7a")))
+
+        val arm32 = { listOf("armeabi-v7a", "armeabi") }
+        val arm64 = { listOf("arm64-v8a", "armeabi-v7a") }
+
+        assertEquals("armeabi-v7a", XiaomiStoreClient(OkHttpClient(), supportedAbis = arm32).commonParams()["cpuArchitecture"])
+        assertEquals("arm64-v8a", XiaomiStoreClient(OkHttpClient(), supportedAbis = arm64).commonParams()["cpuArchitecture"])
+
+        val vivo32 = VivoStoreClient(OkHttpClient(), supportedAbis = arm32).abiParams()
+        assertEquals("0", vivo32["suggest64Bit"])
+        assertEquals("armeabi-v7a", vivo32["cpuInfo"])
+        val vivo64 = VivoStoreClient(OkHttpClient(), supportedAbis = arm64).abiParams()
+        assertEquals("1", vivo64["suggest64Bit"])
+        assertEquals("arm64-v8a", vivo64["cpuInfo"])
+
+        val honor64 = HonorStoreClient(OkHttpClient(), supportedAbis = arm64).terminalInfo(1_700_000_000_000L)
+        assertEquals("arm64-v8a", honor64["cpu"]?.toString()?.trim('"'))
+        val honorCompat = honor64["compatibilityVar"] as kotlinx.serialization.json.JsonObject
+        assertEquals("arm64-v8a", honorCompat["cpuAbi"]?.toString()?.trim('"'))
+        assertEquals("arm64-v8a,armeabi-v7a", honorCompat["cpuAbilist"]?.toString()?.trim('"'))
+
+        val samsung64 = SamsungStoreClient(OkHttpClient(), supportedAbis = arm64).buildRequestXml("2389", "getUpdateList", emptyMap())
+        assertTrue(samsung64.contains("abi64=arm64-v8a"))
+        val samsung32 = SamsungStoreClient(OkHttpClient(), supportedAbis = arm32).buildRequestXml("2389", "getUpdateList", emptyMap())
+        assertTrue(samsung32.contains("abi32=armeabi-v7a"))
+    }
+
+    @Test
     fun mergeHistoricalVersionsGroupsByVersionCodeAndFiltersBySource() {
         val coolapk = HistoricalSourceOffer(
             sourceId = "coolapk",

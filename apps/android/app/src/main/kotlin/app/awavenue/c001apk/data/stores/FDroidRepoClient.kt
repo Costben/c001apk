@@ -1,5 +1,6 @@
 package app.awavenue.c001apk.data.stores
 
+import android.os.Build
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -40,7 +41,19 @@ internal data class FDroidPackageVersion(
     val apkHash: String = "",
     val signer: String = "",
     val added: Long = 0L,
-)
+    val nativeCode: List<String> = emptyList(),
+    val minSdkVersion: Int = 0,
+    val maxSdkVersion: Int = 0,
+) {
+    fun isCompatibleWith(supportedAbis: List<String>, sdkInt: Int = 0): Boolean {
+        if (sdkInt > 0) {
+            if (minSdkVersion > 0 && sdkInt < minSdkVersion) return false
+            if (maxSdkVersion > 0 && sdkInt > maxSdkVersion) return false
+        }
+        if (nativeCode.isEmpty() || supportedAbis.isEmpty()) return true
+        return nativeCode.any { abi -> abi in supportedAbis }
+    }
+}
 
 internal data class FDroidIndexApp(
     val packageName: String,
@@ -55,6 +68,7 @@ internal data class FDroidIndexApp(
     val apkHash: String = "",
     val signer: String = "",
     val versions: List<FDroidPackageVersion> = emptyList(),
+    val suggestedVersionCode: Long = 0L,
 ) {
     private fun text(pick: (FDroidLocalizedText) -> String): String =
         zh?.let(pick)?.takeIf { it.isNotBlank() } ?: en?.let(pick).orEmpty()
@@ -62,6 +76,92 @@ internal data class FDroidIndexApp(
     val displayName: String get() = text { it.name }.ifBlank { packageName }
     val summary: String get() = text { it.summary }
     val whatsNew: String get() = text { it.whatsNew }
+
+    private fun effectiveVersions(): List<FDroidPackageVersion> = versions.ifEmpty {
+        if (apkName.isNotBlank() && versionCode > 0L) {
+            listOf(
+                FDroidPackageVersion(
+                    versionName = versionName,
+                    versionCode = versionCode,
+                    apkName = apkName,
+                    apkSize = apkSize,
+                    apkHash = apkHash,
+                    signer = signer,
+                    added = lastUpdated,
+                ),
+            )
+        } else {
+            emptyList()
+        }
+    }
+
+    /**
+     * Picks the best compatible package for [supportedAbis] and [sdkInt], respecting
+     * [suggestedVersionCode] as an upper bound when present so incompatible ABIs
+     * (e.g. `x86_64` with a higher versionCode than `arm64-v8a`) and pre-releases are skipped.
+     */
+    fun pickBestVersion(supportedAbis: List<String>, sdkInt: Int = 0): FDroidPackageVersion? {
+        val candidates = effectiveVersions()
+            .filter { it.apkName.isNotBlank() && it.versionCode > 0L }
+            .filter { it.isCompatibleWith(supportedAbis, sdkInt) }
+            .let { compatible ->
+                if (suggestedVersionCode > 0L) {
+                    compatible.filter { it.versionCode <= suggestedVersionCode }
+                } else {
+                    compatible
+                }
+            }
+        if (candidates.isEmpty()) return null
+        val top = candidates.maxByOrNull { it.versionCode } ?: return null
+        if (supportedAbis.isEmpty() || top.versionName.isBlank()) return top
+        return candidates
+            .filter { it.versionName == top.versionName }
+            .minWithOrNull(
+                compareBy<FDroidPackageVersion> { abiRank(it.nativeCode, supportedAbis) }
+                    .thenByDescending { it.versionCode },
+            )
+            ?: top
+    }
+
+    /**
+     * Picks the best compatible version per `versionName` for history display so multi-ABI
+     * releases do not appear as duplicate entries or expose incompatible architectures.
+     */
+    fun compatibleHistoryVersions(supportedAbis: List<String>, sdkInt: Int = 0): List<FDroidPackageVersion> {
+        val compatible = effectiveVersions()
+            .filter { it.apkName.isNotBlank() && it.versionCode > 0L }
+            .filter { it.isCompatibleWith(supportedAbis, sdkInt) }
+        if (compatible.isEmpty()) return emptyList()
+        if (supportedAbis.isEmpty()) return compatible.sortedByDescending { it.versionCode }
+        val grouped = LinkedHashMap<String, MutableList<FDroidPackageVersion>>()
+        compatible.forEach { v ->
+            val key = v.versionName.takeIf { it.isNotBlank() }?.let { "vn:$it" } ?: "vc:${v.versionCode}"
+            grouped.getOrPut(key) { mutableListOf() }.add(v)
+        }
+        return grouped.values
+            .map { group ->
+                group.minWith(
+                    compareBy<FDroidPackageVersion> { abiRank(it.nativeCode, supportedAbis) }
+                        .thenByDescending { it.versionCode },
+                )
+            }
+            .sortedByDescending { it.versionCode }
+    }
+
+    private companion object {
+        /**
+         * Primary device ABI = 0, universal (empty `nativecode`) = 1, secondary device ABIs = 2, 4, ...
+         * so a universal APK ranks between primary 64-bit ABI and 32-bit fallback ABI.
+         */
+        fun abiRank(nativeCode: List<String>, supportedAbis: List<String>): Int {
+            if (nativeCode.isEmpty()) return 1
+            val bestIndex = nativeCode
+                .mapNotNull { abi -> supportedAbis.indexOf(abi).takeIf { it >= 0 } }
+                .minOrNull()
+                ?: return Int.MAX_VALUE
+            return bestIndex * 2
+        }
+    }
 }
 
 internal class FDroidIndex(
@@ -119,6 +219,7 @@ internal object FDroidIndexParser {
         put("t", app.lastUpdated)
         put("h", app.apkHash)
         put("sg", app.signer)
+        if (app.suggestedVersionCode > 0L) put("svc", app.suggestedVersionCode)
         if (app.versions.isNotEmpty()) {
             put(
                 "vs",
@@ -141,6 +242,7 @@ internal object FDroidIndexParser {
         val lastUpdated = o.long("t")
         val apkHash = o.str("h")
         val signer = o.str("sg")
+        val suggestedVersionCode = o.long("svc")
         val decodedVersions = (o["vs"] as? JsonArray)
             ?.mapNotNull { (it as? JsonObject)?.let(::decodeVersion) }
             .orEmpty()
@@ -172,6 +274,7 @@ internal object FDroidIndexParser {
             apkHash = apkHash,
             signer = signer,
             versions = decodedVersions,
+            suggestedVersionCode = suggestedVersionCode,
             zh = (o["zh"] as? JsonObject)?.let(::decodeText),
             en = (o["en"] as? JsonObject)?.let(::decodeText),
         )
@@ -185,6 +288,16 @@ internal object FDroidIndexParser {
         if (v.apkHash.isNotEmpty()) put("h", v.apkHash)
         if (v.signer.isNotEmpty()) put("sg", v.signer)
         if (v.added > 0L) put("t", v.added)
+        if (v.nativeCode.isNotEmpty()) {
+            put(
+                "nc",
+                buildJsonArray {
+                    v.nativeCode.forEach { abi -> add(JsonPrimitive(abi)) }
+                },
+            )
+        }
+        if (v.minSdkVersion > 0) put("min", v.minSdkVersion)
+        if (v.maxSdkVersion > 0) put("max", v.maxSdkVersion)
     }
 
     private fun decodeVersion(o: JsonObject): FDroidPackageVersion? {
@@ -199,6 +312,9 @@ internal object FDroidIndexParser {
             apkHash = o.str("h"),
             signer = o.str("sg"),
             added = o.long("t"),
+            nativeCode = o.arr("nc").strings(),
+            minSdkVersion = o.int("min"),
+            maxSdkVersion = o.int("max"),
         )
     }
 
@@ -247,6 +363,7 @@ internal object FDroidIndexParser {
             zh = zh,
             en = en,
             versions = versions,
+            suggestedVersionCode = suggestedVersionCode,
         )
     }
 
@@ -300,9 +417,12 @@ internal object FDroidIndexParser {
                 apkHash = hash,
                 signer = v.str("signer").lowercase(),
                 added = v.long("added"),
+                nativeCode = v.arr("nativecode").strings(),
+                minSdkVersion = v.int("minSdkVersion"),
+                maxSdkVersion = v.int("maxSdkVersion"),
             )
         }
-            .distinctBy { it.versionCode }
+            .distinctBy { it.versionCode to it.apkName }
             .sortedByDescending { it.versionCode }
         draft.versions = parsedVersions
 
@@ -453,6 +573,8 @@ internal class FDroidRepoClient(
     baseClient: OkHttpClient,
     cacheRoot: File,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val supportedAbis: () -> List<String> = { Build.SUPPORTED_ABIS?.toList().orEmpty() },
+    private val sdkInt: () -> Int = { Build.VERSION.SDK_INT },
 ) : StoreClient {
     override val source: StoreSource = config.source
 
@@ -473,11 +595,14 @@ internal class FDroidRepoClient(
     override suspend fun checkUpdates(installed: List<StorePackage>): List<StoreUpdate> {
         if (installed.isEmpty()) return emptyList()
         val index = loadIndex() ?: return emptyList()
+        val abis = supportedAbis()
+        val sdk = sdkInt()
         return installed.mapNotNull { local ->
             val remote = index.find(local.packageName) ?: return@mapNotNull null
-            if (remote.versionCode <= local.versionCode) return@mapNotNull null
-            if (remote.apkName.isBlank() || remote.signer.isBlank()) return@mapNotNull null
-            remote.toStoreUpdate(index.activeBaseUrl)
+            val picked = remote.pickBestVersion(abis, sdk) ?: return@mapNotNull null
+            if (picked.versionCode <= local.versionCode) return@mapNotNull null
+            if (picked.apkName.isBlank() || picked.signer.isBlank()) return@mapNotNull null
+            remote.toStoreUpdate(picked, index.activeBaseUrl)
         }
     }
 
@@ -485,19 +610,23 @@ internal class FDroidRepoClient(
         if (installed.packageName.isBlank()) return null
         val index = loadIndex() ?: return null
         val remote = index.find(installed.packageName) ?: return null
-        if (remote.apkName.isBlank()) return null
-        return remote.toStoreUpdate(index.activeBaseUrl)
+        val picked = remote.pickBestVersion(supportedAbis(), sdkInt()) ?: return null
+        if (picked.apkName.isBlank()) return null
+        return remote.toStoreUpdate(picked, index.activeBaseUrl)
     }
 
     override suspend fun resolveDownload(update: StoreUpdate, installed: StorePackage): StoreDownload {
         val index = loadIndex() ?: throw IllegalStateException("${source.label} 索引加载失败")
         val entry = index.find(update.packageName)
             ?: throw IllegalStateException("${source.label} 未收录该应用的有效安装包")
+        val abis = supportedAbis()
+        val sdk = sdkInt()
         val requestedApkName = update.metadata["apkName"].orEmpty()
         val matchedVersion = entry.versions.firstOrNull { v ->
-            (update.versionCode > 0L && v.versionCode == update.versionCode) ||
-                (requestedApkName.isNotBlank() && v.apkName == requestedApkName)
-        }
+            requestedApkName.isNotBlank() && v.apkName == requestedApkName
+        } ?: entry.versions.firstOrNull { v ->
+            update.versionCode > 0L && v.versionCode == update.versionCode && v.isCompatibleWith(abis, sdk)
+        } ?: entry.pickBestVersion(abis, sdk)
         val apkName = matchedVersion?.apkName?.ifBlank { entry.apkName }
             ?: requestedApkName.ifBlank { entry.apkName }
         if (apkName.isBlank()) {
@@ -519,42 +648,29 @@ internal class FDroidRepoClient(
         val index = loadIndex() ?: return emptyList()
         val entry = index.find(packageName) ?: return emptyList()
         val icon = iconUrl(entry, index.activeBaseUrl)
-        val versions = entry.versions.ifEmpty {
-            if (entry.apkName.isNotBlank() && entry.versionCode > 0L) {
-                listOf(
-                    FDroidPackageVersion(
-                        versionName = entry.versionName,
-                        versionCode = entry.versionCode,
-                        apkName = entry.apkName,
-                        apkSize = entry.apkSize,
-                        apkHash = entry.apkHash,
-                        signer = entry.signer,
-                        added = entry.lastUpdated,
-                    ),
-                )
-            } else {
-                emptyList()
-            }
+        val versions = entry.compatibleHistoryVersions(supportedAbis(), sdkInt())
+        val latestCompatibleCode = entry.pickBestVersion(supportedAbis(), sdkInt())?.versionCode ?: entry.versionCode
+        return versions.map { v ->
+            StoreHistoryVersion(
+                packageName = entry.packageName,
+                displayName = entry.displayName,
+                versionName = v.versionName,
+                versionCode = v.versionCode,
+                sizeBytes = v.apkSize,
+                source = source,
+                updatedAt = v.added.takeIf { it > 0L } ?: entry.lastUpdated,
+                minSdkVersion = v.minSdkVersion,
+                changeLog = if (v.versionCode == latestCompatibleCode) entry.whatsNew.ifBlank { entry.summary } else "",
+                iconUrl = icon,
+                downloadUrl = "${index.activeBaseUrl}/${v.apkName}",
+                requiredSigners = listOfNotNull(v.signer.takeIf { it.isNotBlank() }),
+                metadata = buildMap {
+                    put("sha256", v.apkHash)
+                    put("apkName", v.apkName)
+                    if (v.nativeCode.isNotEmpty()) put("nativeCode", v.nativeCode.joinToString(","))
+                },
+            )
         }
-        return versions
-            .filter { it.apkName.isNotBlank() && it.versionCode > 0L }
-            .sortedByDescending { it.versionCode }
-            .map { v ->
-                StoreHistoryVersion(
-                    packageName = entry.packageName,
-                    displayName = entry.displayName,
-                    versionName = v.versionName,
-                    versionCode = v.versionCode,
-                    sizeBytes = v.apkSize,
-                    source = source,
-                    updatedAt = v.added.takeIf { it > 0L } ?: entry.lastUpdated,
-                    changeLog = if (v.versionCode == entry.versionCode) entry.whatsNew.ifBlank { entry.summary } else "",
-                    iconUrl = icon,
-                    downloadUrl = "${index.activeBaseUrl}/${v.apkName}",
-                    requiredSigners = listOfNotNull(v.signer.takeIf { it.isNotBlank() }),
-                    metadata = mapOf("sha256" to v.apkHash, "apkName" to v.apkName),
-                )
-            }
     }
 
     private suspend fun loadIndex(): FDroidIndex? = withContext(Dispatchers.IO) {
@@ -618,6 +734,7 @@ internal class FDroidRepoClient(
             check(tmpCache.renameTo(cacheFile) || (cacheFile.delete() && tmpCache.renameTo(cacheFile))) {
                 "Failed to replace index cache"
             }
+            File(dir, LEGACY_CACHE_FILE_NAME).delete()
             writeMeta(timestamp, baseUrl)
             return index
         } finally {
@@ -655,18 +772,22 @@ internal class FDroidRepoClient(
         }.getOrNull()
     }
 
-    private fun FDroidIndexApp.toStoreUpdate(baseUrl: String): StoreUpdate = StoreUpdate(
+    private fun FDroidIndexApp.toStoreUpdate(version: FDroidPackageVersion, baseUrl: String): StoreUpdate = StoreUpdate(
         packageName = packageName,
         displayName = displayName,
-        versionName = versionName,
-        versionCode = versionCode,
-        sizeBytes = apkSize,
+        versionName = version.versionName,
+        versionCode = version.versionCode,
+        sizeBytes = version.apkSize,
         changeLog = whatsNew.ifBlank { summary },
         iconUrl = iconUrl(this, baseUrl),
         source = source,
-        downloadUrl = "$baseUrl/$apkName",
-        requiredSigners = listOfNotNull(signer.takeIf { it.isNotBlank() }),
-        metadata = mapOf("sha256" to apkHash, "apkName" to apkName),
+        downloadUrl = "$baseUrl/${version.apkName}",
+        requiredSigners = listOfNotNull(version.signer.takeIf { it.isNotBlank() }),
+        metadata = buildMap {
+            put("sha256", version.apkHash)
+            put("apkName", version.apkName)
+            if (version.nativeCode.isNotEmpty()) put("nativeCode", version.nativeCode.joinToString(","))
+        },
     )
 
     private fun iconUrl(app: FDroidIndexApp, baseUrl: String): String {
@@ -694,7 +815,8 @@ internal class FDroidRepoClient(
 
         private const val INDEX_JAR_NAME = "index-v1.jar"
         private const val INDEX_JSON_ENTRY = "index-v1.json"
-        private const val CACHE_FILE_NAME = "index-v3.jsonl"
+        private const val LEGACY_CACHE_FILE_NAME = "index-v3.jsonl"
+        private const val CACHE_FILE_NAME = "index-v4.jsonl"
         private const val META_FILE_NAME = "index.meta"
         private const val RECHECK_INTERVAL_MILLIS = 12L * 60 * 60 * 1000L
     }

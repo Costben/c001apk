@@ -1,5 +1,6 @@
 package app.awavenue.c001apk.data.stores
 
+import android.os.Build
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -125,3 +126,12 @@ internal fun OkHttpClient.executeBytes(request: Request): Pair<Int, ByteArray> =
     newCall(request).execute().use { response ->
         response.code to response.body.bytes()
     }
+
+internal fun deviceSupportedAbis(): List<String> =
+    Build.SUPPORTED_ABIS?.toList()?.filter { it.isNotBlank() }.orEmpty().ifEmpty { listOf("arm64-v8a") }
+
+internal fun primaryDeviceAbi(abis: List<String> = deviceSupportedAbis()): String =
+    abis.firstOrNull { it.isNotBlank() } ?: "arm64-v8a"
+
+internal fun is64BitAbiList(abis: List<String> = deviceSupportedAbis()): Boolean =
+    abis.any { it == "arm64-v8a" || it == "x86_64" }

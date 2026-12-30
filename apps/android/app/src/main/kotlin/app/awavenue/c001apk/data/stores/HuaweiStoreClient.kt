@@ -30,6 +30,7 @@ import kotlin.math.absoluteValue
 internal class HuaweiStoreClient(
     baseClient: OkHttpClient,
     installSeed: String = "c001apk-huawei-anonymous",
+    private val supportedAbis: () -> List<String> = ::deviceSupportedAbis,
 ) : StoreClient {
     override val source: StoreSource = StoreSource.HUAWEI
 
@@ -88,6 +89,7 @@ internal class HuaweiStoreClient(
         }
 
     private suspend fun requestUpdatesBatch(batch: List<StorePackage>): List<StoreUpdate> {
+        val appBits = if (is64BitAbiList(supportedAbis())) 2 else 1
         val params = buildJsonArray {
             batch.forEach { item ->
                 add(
@@ -97,7 +99,7 @@ internal class HuaweiStoreClient(
                         put("oldVersion", item.versionName)
                         put("targetSdkVersion", 35)
                         put("fSha2", "")
-                        put("appBits", 2)
+                        put("appBits", appBits)
                         put("pkgMode", 0)
                         put("isPre", if (item.isSystemApp) 2 else 0)
                         put("maple", 0)
@@ -231,6 +233,9 @@ internal class HuaweiStoreClient(
         sign: String,
         fields: Map<String, String>,
     ): JsonObject {
+        val abis = supportedAbis()
+        val sysBits = if (is64BitAbiList(abis)) "2" else "1"
+        val primaryAbi = primaryDeviceAbi(abis)
         val values = linkedMapOf(
             "method" to method,
             "ver" to version,
@@ -249,7 +254,7 @@ internal class HuaweiStoreClient(
             "phoneType" to MODEL,
             "firmwareVersion" to ANDROID_VERSION,
             "osBrand" to "emui",
-            "sysBits" to "2",
+            "sysBits" to sysBits,
             "accountZone" to "CN",
             "lastPhyZone" to "CN",
             "needServiceZone" to "0",
@@ -261,7 +266,7 @@ internal class HuaweiStoreClient(
             "adSwitch" to "0",
             "agCapability" to "1111",
             "deviceSpecParams" to buildJsonObject {
-                put("abis", "arm64-v8a")
+                put("abis", primaryAbi)
                 put("dpi", "480")
                 put("preferLan", "zh")
             }.toString(),

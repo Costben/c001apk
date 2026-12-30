@@ -29,6 +29,7 @@ import java.util.concurrent.TimeUnit
 internal class HonorStoreClient(
     baseClient: OkHttpClient,
     private val instanceId: String = "c001apk-honor-anonymous",
+    private val supportedAbis: () -> List<String> = ::deviceSupportedAbis,
 ) : StoreClient {
     override val source: StoreSource = StoreSource.HONOR
 
@@ -286,7 +287,9 @@ internal class HonorStoreClient(
         put("subChannel", "")
     }
 
-    private fun terminalInfo(timestamp: Long): JsonObject = buildJsonObject {
+    internal fun terminalInfo(timestamp: Long): JsonObject = buildJsonObject {
+        val abis = supportedAbis()
+        val primaryAbi = primaryDeviceAbi(abis)
         put("accessToken", "")
         put("activationFlag", -1)
         put("ageLimit", 3)
@@ -297,14 +300,14 @@ internal class HonorStoreClient(
         put("carrier", "Unknown")
         put("chId", "HONOR_01")
         putJsonObject("compatibilityVar") {
-            put("cpuAbi", "arm64-v8a")
+            put("cpuAbi", primaryAbi)
             put("bintranslatorEnable", -1)
-            put("cpuAbilist", "arm64-v8a")
+            put("cpuAbilist", abis.joinToString(","))
             put("hasHCore", 1)
         }
         putJsonArray("compressScenes") { add(1) }
         put("connectionType", 2)
-        put("cpu", "arm64-v8a")
+        put("cpu", primaryAbi)
         put("deliveryCountry", "cn")
         put("deviceMode", 1)
         put("dpi", "560")
