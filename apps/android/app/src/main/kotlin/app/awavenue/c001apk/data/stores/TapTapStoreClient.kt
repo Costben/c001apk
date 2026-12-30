@@ -21,6 +21,7 @@ import kotlin.random.Random
 internal class TapTapStoreClient(
     baseClient: OkHttpClient,
     uidSeed: String = "00000000000000000000000000000000",
+    private val supportedAbis: () -> List<String> = ::deviceSupportedAbis,
 ) : StoreClient {
     override val source: StoreSource = StoreSource.TAPTAP
 
@@ -78,7 +79,7 @@ internal class TapTapStoreClient(
                     "end_point" to "d1",
                     "auto_download" to "0",
                     "sandbox" to "1",
-                    "abi" to "arm64-v8a",
+                    "abi" to primaryDeviceAbi(supportedAbis()),
                     "id" to apkId.toString(),
                     "screen_densities" to "xxhdpi",
                 ),
@@ -105,7 +106,10 @@ internal class TapTapStoreClient(
         if (ids.isEmpty()) return emptyList()
         val root = signedForm(
             path = "/app/v1/mini-multi-get",
-            values = linkedMapOf("identifiers" to ids.joinToString(",")),
+            values = linkedMapOf(
+                "identifiers" to ids.joinToString(","),
+                "abi" to primaryDeviceAbi(supportedAbis()),
+            ),
         )
         val list = root.obj("data")?.arr("list") ?: return emptyList()
         return (0 until list.size).mapNotNull { i ->

@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit
  */
 internal class VivoStoreClient(
     baseClient: OkHttpClient,
+    private val supportedAbis: () -> List<String> = ::deviceSupportedAbis,
 ) : StoreClient {
     override val source: StoreSource = StoreSource.VIVO
 
@@ -102,6 +103,14 @@ internal class VivoStoreClient(
             )
         }
 
+    internal fun abiParams(): Map<String, String> {
+        val abis = supportedAbis()
+        return mapOf(
+            "suggest64Bit" to if (is64BitAbiList(abis)) "1" else "0",
+            "cpuInfo" to primaryDeviceAbi(abis),
+        )
+    }
+
     private fun requestUpdates(batch: List<StorePackage>): JsonObject {
         val packagesValue = batch.joinToString(",") { app ->
             "${app.packageName}|${app.versionCode.coerceAtLeast(0L)}|0"
@@ -112,12 +121,10 @@ internal class VivoStoreClient(
             "dbversion" to "0",
             "downgrade" to "0",
             "n" to "0",
-            "suggest64Bit" to "1",
             "gpInstalled" to "false",
             "gpLogin" to "false",
             "secondInstallList" to "",
             "patch_sup" to "2",
-            "cpuInfo" to DEFAULT_ABI,
             "app_version" to DEFAULT_UPDATE_APP_VERSION,
             "appversion" to DEFAULT_UPDATE_APP_VERSION,
             "build_number" to DEFAULT_UPDATE_APP_VERSION,
@@ -133,7 +140,7 @@ internal class VivoStoreClient(
             "mfr" to "vivo",
             "pictype" to "webp",
             "cs" to "0",
-        )
+        ).apply { putAll(abiParams()) }
         val req = Request.Builder()
             .url(UPDATE_API)
             .header("User-Agent", NATIVE_UA)
@@ -145,12 +152,12 @@ internal class VivoStoreClient(
     }
 
     private fun fetchPackageListItem(appId: Long): JsonObject? {
-        val params = mapOf(
+        val params = linkedMapOf(
             "idListStr" to appId.toString(),
             "content_complete" to "1",
             "needUpCmt" to "1",
             "app_version" to DEFAULT_MAIN_APP_VERSION,
-        )
+        ).apply { putAll(abiParams()) }
         val req = Request.Builder()
             .url("$MAIN_API/port/packageList/")
             .header("User-Agent", NATIVE_UA)
@@ -164,10 +171,10 @@ internal class VivoStoreClient(
     }
 
     private fun requestPackageSnapshot(packageName: String): StoreUpdate? {
-        val params = mapOf(
+        val params = linkedMapOf(
             "package_name" to packageName,
             "content_complete" to "1",
-        )
+        ).apply { putAll(abiParams()) }
         val req = Request.Builder()
             .url("$MAIN_API/port/package/")
             .header("User-Agent", NATIVE_UA)
@@ -316,7 +323,6 @@ internal class VivoStoreClient(
         private const val DEFAULT_MAIN_APP_VERSION = "2100"
         private const val MAX_PACKAGES_PER_REQUEST = 100
         private const val MAX_REDIRECTS = 5
-        private const val DEFAULT_ABI = "arm64-v8a"
         private const val DEFAULT_DEVICE = "PD2408"
         private const val DEFAULT_MODEL = "V2408A"
         private const val DEFAULT_SDK = "36"

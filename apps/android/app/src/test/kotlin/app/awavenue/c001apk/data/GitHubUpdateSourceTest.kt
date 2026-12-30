@@ -77,6 +77,35 @@ class GitHubUpdateSourceTest {
     }
 
     @Test
+    fun pickBestApkAssetRespectsTokenBoundariesAndX86Suffix() {
+        // x86_64 must not match an x86-only device.
+        val x86Assets = listOf(
+            GitHubApkAsset("app-x86_64-release.apk", "https://github.com/o/r/x64.apk", 100),
+            GitHubApkAsset("app-universal-release.apk", "https://github.com/o/r/uni.apk", 100),
+        )
+        assertEquals("app-universal-release.apk", GitHubReleaseMatcher.pickBestApkAsset(x86Assets, listOf("x86"))?.name)
+
+        // Substrings like "all" inside "wallet" and "debug" inside "debugger" must not misfire.
+        val boundaryAssets = listOf(
+            GitHubApkAsset("debugger-arm64-v8a.apk", "https://github.com/o/r/dbg.apk", 100),
+            GitHubApkAsset("debugger-arm64-v8a-debug.apk", "https://github.com/o/r/dbg2.apk", 100),
+        )
+        assertEquals("debugger-arm64-v8a.apk", GitHubReleaseMatcher.pickBestApkAsset(boundaryAssets, listOf("arm64-v8a"))?.name)
+
+        val armv7Assets = listOf(
+            GitHubApkAsset("app-x86_64.apk", "https://github.com/o/r/x64.apk", 100),
+            GitHubApkAsset("app-armv7a.apk", "https://github.com/o/r/v7.apk", 100),
+        )
+        assertEquals("app-armv7a.apk", GitHubReleaseMatcher.pickBestApkAsset(armv7Assets, listOf("armeabi-v7a"))?.name)
+
+        val walletAssets = listOf(
+            GitHubApkAsset("mywallet-x86_64.apk", "https://github.com/o/r/wx64.apk", 100),
+            GitHubApkAsset("mywallet-release.apk", "https://github.com/o/r/w.apk", 100),
+        )
+        assertEquals("mywallet-release.apk", GitHubReleaseMatcher.pickBestApkAsset(walletAssets, listOf("arm64-v8a"))?.name)
+    }
+
+    @Test
     fun isNewerReleaseHandlesSemverAndLooseVersions() {
         assertTrue(GitHubReleaseMatcher.isNewerRelease("1.2.3", sampleRelease("v1.2.4")))
         assertFalse(GitHubReleaseMatcher.isNewerRelease("1.2.4", sampleRelease("v1.2.4")))

@@ -19,6 +19,7 @@ import kotlin.math.absoluteValue
 internal class SamsungStoreClient(
     baseClient: OkHttpClient,
     private val installationId: String = "c001apk-samsung-anonymous",
+    private val supportedAbis: () -> List<String> = ::deviceSupportedAbis,
 ) : StoreClient {
     override val source: StoreSource = StoreSource.SAMSUNG
 
@@ -229,7 +230,10 @@ internal class SamsungStoreClient(
         return parsed
     }
 
-    private fun buildRequestXml(id: String, name: String, params: Map<String, String>): String {
+    internal fun buildRequestXml(id: String, name: String, params: Map<String, String>): String {
+        val abis = supportedAbis()
+        val primaryAbi = primaryDeviceAbi(abis)
+        val abiFeature = if (is64BitAbiList(abis)) "abi64=$primaryAbi" else "abi32=$primaryAbi"
         val nowMs = System.currentTimeMillis()
         val isoNow = Instant.ofEpochMilli(nowMs).toString()
         val hour = isoNow.take(13).filter(Char::isDigit).padEnd(10, '0')
@@ -259,7 +263,7 @@ internal class SamsungStoreClient(
             attr("systemId", nowMs.toString())
             attr("sessionId", installationId)
             attr("logId", stduk.take(16))
-            attr("deviceFeature", "locale=CHI||abi64=arm64-v8a||oneUiVersion=60100")
+            attr("deviceFeature", "locale=CHI||$abiFeature||oneUiVersion=60100")
             attr("userMode", "0")
             append('>')
             append("<request")
