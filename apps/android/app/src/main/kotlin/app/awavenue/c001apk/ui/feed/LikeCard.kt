@@ -23,13 +23,13 @@ import app.awavenue.c001apk.model.Entity
 import app.awavenue.c001apk.ui.common.NetworkImage
 import app.awavenue.c001apk.ui.common.fromToday
 import app.awavenue.c001apk.ui.common.rememberLinkOpener
-import app.awavenue.c001apk.ui.common.rememberSquircleShape
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.Route
 import app.awavenue.c001apk.ui.text.HtmlText
 import app.awavenue.c001apk.ui.text.HtmlTextDefaults
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.squircle.squircleSurface
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /**
@@ -89,14 +89,13 @@ fun LikeCard(item: Entity, modifier: Modifier = Modifier) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(rememberSquircleShape(12.dp))
-                    .background(COUITheme.colorScheme.surface)
+                    .squircleSurface(COUITheme.colorScheme.surface, 12.dp)
                     .clickable { openLink(item.url, "") }
                     .padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (previewPic.isNotEmpty()) {
-                    NetworkImage(previewPic, Modifier.size(30.dp).clip(rememberSquircleShape(8.dp)))
+                    NetworkImage(previewPic, Modifier.size(30.dp), cornerRadius = 8.dp)
                     Spacer(Modifier.width(10.dp))
                 }
                 Column(Modifier.weight(1f)) {

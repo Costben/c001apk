@@ -30,8 +30,10 @@ import app.awavenue.c001apk.ui.feed.voteSelectedIds
 import app.awavenue.c001apk.ui.feed.voteSelectionRange
 import app.awavenue.c001apk.ui.text.MarkdownContent
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -179,12 +181,13 @@ class FeedDetailViewModel(
     /** Applies the updated feed immediately and reloads full rendered detail from the server. */
     fun onFeedEdited(updated: Entity?) {
         if (updated != null && updated.id == id) {
-            applyFeed(updated)
+            applyFeed(updated, parseFeedPresentation(updated))
             FeedActions.rememberEdit(updated)
         }
         viewModelScope.launch {
             runCatching { repository.feedDetail(id, verify = false) }.onSuccess { detail ->
-                applyFeed(detail.feed)
+                val presentation = withContext(Dispatchers.Default) { parseFeedPresentation(detail.feed) }
+                applyFeed(detail.feed, presentation)
                 FeedActions.rememberEdit(detail.feed)
                 isPublic = detail.isPublic
                 feedStatus = ListStatus.Content
@@ -204,7 +207,8 @@ class FeedDetailViewModel(
         viewModelScope.launch {
             try {
                 val detail = repository.feedDetail(id, verify)
-                applyFeed(detail.feed)
+                val presentation = withContext(Dispatchers.Default) { parseFeedPresentation(detail.feed) }
+                applyFeed(detail.feed, presentation)
                 isPublic = detail.isPublic
                 feedStatus = ListStatus.Content
                 accountDetailNotice = if (detail.isPublic) PUBLIC_NOTICE else ""
@@ -306,9 +310,13 @@ class FeedDetailViewModel(
         return Entity(JsonObject(reply.json + ("replyRowsMore" to JsonPrimitive(more)))).withReplyRows(rows)
     }
 
-    private fun applyFeed(data: Entity) {
-        feed = data
-        data.vote?.let { VoteActions.rememberVote(data.id, it) }
+    private class FeedPresentation(
+        val articles: List<FeedArticle>,
+        val articleImages: List<String>,
+        val hasMarkdown: Boolean,
+    )
+
+    private fun parseFeedPresentation(data: Entity): FeedPresentation {
         val blocks = runCatching {
             FeedArticle.parse(data.string("message_raw_output"))
         }.getOrDefault(emptyList()).toMutableList()
@@ -317,10 +325,18 @@ class FeedDetailViewModel(
             val cover = data.string("message_cover")
             if (cover.isNotEmpty()) blocks.add(0, FeedArticle(type = "image", url = cover))
         }
-        articles = blocks
-        articleImages = blocks.filter { it.type == "image" }.map { it.url }
-        hasMarkdown = MarkdownContent.parse(data.message).isMarkdown ||
+        val images = blocks.filter { it.type == "image" }.map { it.url }
+        val markdown = MarkdownContent.parse(data.message).isMarkdown ||
             blocks.any { it.type == "text" && MarkdownContent.parse(it.message).isMarkdown }
+        return FeedPresentation(blocks, images, markdown)
+    }
+
+    private fun applyFeed(data: Entity, presentation: FeedPresentation) {
+        feed = data
+        data.vote?.let { VoteActions.rememberVote(data.id, it) }
+        articles = presentation.articles
+        articleImages = presentation.articleImages
+        hasMarkdown = presentation.hasMarkdown
         topReply = data.list("topReplyRows").firstOrNull()
         replyMe = data.list("replyMeRows").firstOrNull()
         isFav = history.isFav(data.id)
@@ -437,7 +453,8 @@ class FeedDetailViewModel(
         refreshReplies()
         viewModelScope.launch {
             runCatching { repository.feedDetail(id, verify = false) }.onSuccess { detail ->
-                applyFeed(detail.feed)
+                val presentation = withContext(Dispatchers.Default) { parseFeedPresentation(detail.feed) }
+                applyFeed(detail.feed, presentation)
                 isPublic = detail.isPublic
             }
         }

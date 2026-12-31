@@ -1,6 +1,5 @@
 package app.awavenue.c001apk.network
 
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -31,15 +30,15 @@ class CaptchaChallenge(val captchaId: String, val field: String) {
         private const val DEFAULT_FIELD = "_v2_post_token"
         private val ID_PATTERN = Regex("^[a-zA-Z0-9]{16,64}$")
         private val FIELD_PATTERN = Regex("^_[a-zA-Z0-9_]{1,63}$")
-        private val json = Json { ignoreUnknownKeys = true }
 
-        fun fromBody(body: String): CaptchaChallenge? {
-            val root = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return null
+        fun fromBody(body: String): CaptchaChallenge? = fromJson(parseApiJson(body))
+
+        internal fun fromJson(root: JsonObject?): CaptchaChallenge? {
+            if (root == null) return null
             if (root.text("messageStatus") != "err_request_captcha_v2") return null
             val rawExtra = root["messageExtra"] ?: root["extra"]
             val extra = when {
-                rawExtra is JsonPrimitive && rawExtra.isString ->
-                    runCatching { json.parseToJsonElement(rawExtra.content) as? JsonObject }.getOrNull()
+                rawExtra is JsonPrimitive && rawExtra.isString -> parseApiJson(rawExtra.content)
                 rawExtra is JsonObject -> rawExtra
                 else -> null
             } ?: root

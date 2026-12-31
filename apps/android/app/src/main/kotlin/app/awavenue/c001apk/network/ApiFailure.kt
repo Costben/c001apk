@@ -37,18 +37,23 @@ class ApiFailure(val kind: ApiFailureKind, override val message: String, val htt
 
 private val json = Json { ignoreUnknownKeys = true }
 
+internal fun parseApiJson(body: String): JsonObject? = try {
+    json.parseToJsonElement(body) as? JsonObject
+} catch (_: Exception) {
+    // Login pages and redirects may have a non-JSON body. Only envelope readers require JSON.
+    null
+}
+
 /**
  * Checks the envelope before any model mapping. An HTTP 200 alone says nothing
  * about login, risk controls or the shape of the payload.
  */
-fun readApiObject(status: Int, body: String, requireData: Boolean = true): JsonObject {
-    if (status !in 200..299) throw ApiFailure.http(status)
-    val element = try {
-        json.parseToJsonElement(body)
-    } catch (_: Exception) {
-        throw ApiFailure(ApiFailureKind.InvalidResponse, "服务器响应格式异常，请稍后重试")
-    }
-    val obj = element as? JsonObject
+fun readApiObject(status: Int, body: String, requireData: Boolean = true): JsonObject =
+    readApiObject(HttpResponse(status, body), requireData)
+
+fun readApiObject(response: HttpResponse, requireData: Boolean = true): JsonObject {
+    if (response.code !in 200..299) throw ApiFailure.http(response.code)
+    val obj = response.jsonObject
         ?: throw ApiFailure(ApiFailureKind.InvalidResponse, "服务器响应格式异常，请稍后重试")
 
     val marker = obj.text("messageStatus").lowercase()
@@ -96,15 +101,12 @@ private fun safeBusinessMessage(raw: String): String {
     return clean
 }
 
-/** Envelope check straight off a response, for callers that need the raw headers too. */
-fun readApiObject(response: HttpResponse): JsonObject = readApiObject(response.code, response.body)
-
 /**
  * Write endpoints answer with `status` and `message` but no `data`; a success must not be
  * reported as a missing-field failure just because the payload is absent.
  */
 fun readActionObject(response: HttpResponse): JsonObject =
-    readApiObject(response.code, response.body, requireData = false)
+    readApiObject(response, requireData = false)
 
 private fun JsonObject.text(key: String): String = this[key].text()
 

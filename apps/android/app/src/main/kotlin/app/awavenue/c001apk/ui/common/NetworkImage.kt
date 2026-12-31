@@ -143,7 +143,7 @@ fun NetworkImage(
         val displayBitmap = liveBitmap ?: stickyBitmap?.takeUnless { it.isRecycled }
         val instantReady = initialCacheHit != null ||
             loadedSuccess?.result?.dataSource == DataSource.MEMORY_CACHE
-        val fadeAlpha by animateFloatAsState(
+        val fadeAlpha = animateFloatAsState(
             targetValue = if (displayBitmap != null) 1f else 0f,
             animationSpec = tween(if (crossfade && !instantReady) 150 else 0),
             label = "squircleImageFade",
@@ -165,7 +165,7 @@ fun NetworkImage(
                     contentDescription = contentDescription,
                     contentScale = contentScale,
                     alignment = alignment,
-                    alpha = if (instantReady) 1f else fadeAlpha,
+                    alpha = { if (instantReady) 1f else fadeAlpha.value },
                     weight = cornerWeight,
                 )
             } else if (loadedSuccess != null) {
@@ -244,6 +244,8 @@ fun thumbnail(url: String): String {
     return if (base.endsWith(SUFFIX_THUMBNAIL)) url else base + SUFFIX_THUMBNAIL + suffix
 }
 
+private val imageSizeSuffix = Regex("""@\d+x\d+(?=\.[A-Za-z0-9]+$)""")
+
 /**
  * The address of the original file behind a Coolapk picture: the app is handed a display variant
  * with a `@WxH` size suffix, and lists ask for the smaller `.s.jpg` thumbnail on top of it.
@@ -257,7 +259,7 @@ fun originalImageUrl(url: String): String {
     val suffix = if (query >= 0) url.substring(query) else ""
     if (base.endsWith(SUFFIX_THUMBNAIL)) base = base.removeSuffix(SUFFIX_THUMBNAIL)
     if (!base.endsWith(".gif", ignoreCase = true)) {
-        base = base.replace(Regex("""@\d+x\d+(?=\.[A-Za-z0-9]+$)"""), "")
+        base = base.replace(imageSizeSuffix, "")
     }
     return base + suffix
 }

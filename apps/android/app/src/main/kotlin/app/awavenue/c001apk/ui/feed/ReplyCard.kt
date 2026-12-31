@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -36,6 +35,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.awavenue.c001apk.data.Protocol
@@ -48,7 +48,7 @@ import app.awavenue.c001apk.ui.common.MoreMenu
 import app.awavenue.c001apk.ui.common.NetworkImage
 import app.awavenue.c001apk.ui.common.fromToday
 import app.awavenue.c001apk.ui.common.rememberDeleteConfirmation
-import app.awavenue.c001apk.ui.common.rememberSquircleShape
+import app.awavenue.c001apk.ui.common.rememberLinkOpener
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.Route
 import app.awavenue.c001apk.ui.text.HtmlText
@@ -59,6 +59,7 @@ import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.More
+import io.github.suqi8.coui.kmp.squircle.squircleSurface
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /** One row of a sheet menu, shared by the feed menu, the reply panel and the web page menu. */
@@ -98,6 +99,7 @@ fun ReplyCard(
     reply: Entity,
     onOpenFeed: () -> Unit,
     modifier: Modifier = Modifier,
+    containerHorizontalPadding: Dp = 10.dp,
     isReply2Reply: Boolean = false,
     isTopReply: Boolean = false,
     canPin: Boolean = false,
@@ -111,6 +113,7 @@ fun ReplyCard(
 ) {
     val app = LocalApp.current
     val navigator = LocalNavigator.current
+    val openLink = rememberLinkOpener()
     val isFeedReply = reply.string("fetchType") == "feed_reply"
     val isContainer = !isFeedReply || (isReply2Reply && !isTopReply)
     var panelOpen by remember { mutableStateOf(false) }
@@ -120,12 +123,16 @@ fun ReplyCard(
     Box(
         modifier
             .fillMaxWidth()
-            // Containers keep their own 10dp side margin now that the list rows no longer inset
-            // them; top-level replies go straight to their 16dp content padding so the avatar
-            // lines up with the section badge above.
-            .padding(horizontal = if (isContainer) 10.dp else 0.dp)
-            .clip(if (isContainer) rememberSquircleShape(12.dp) else RectangleShape)
-            .background(if (isContainer) COUITheme.colorScheme.surfaceContainer else Color.Transparent),
+            // Containers keep their own side margin in detail lists that no longer inset rows;
+            // callers that already pad the card (such as EntityItem) pass 0.dp.
+            .padding(horizontal = if (isContainer) containerHorizontalPadding else 0.dp)
+            .then(
+                if (isContainer) {
+                    Modifier.squircleSurface(COUITheme.colorScheme.surfaceContainer, 12.dp)
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         Row(
             Modifier
@@ -178,7 +185,10 @@ fun ReplyCard(
                 if (!isFeedReply && nestedFeed != null && !isReply2Reply) {
                     Spacer(Modifier.height(10.dp))
                     NestedFeed(nestedFeed, onClick = {
-                        if (nestedFeed.url.isNotEmpty()) navigator.push(Route.Web(nestedFeed.url))
+                        when {
+                            nestedFeed.url.isNotEmpty() -> openLink(nestedFeed.url, "")
+                            nestedFeed.id.isNotEmpty() -> navigator.push(Route.Feed(nestedFeed.id))
+                        }
                     })
                 }
                 Spacer(Modifier.height(10.dp))
@@ -276,8 +286,7 @@ private fun NestedReplies(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(rememberSquircleShape(12.dp))
-            .background(COUITheme.colorScheme.surfaceContainer),
+            .squircleSurface(COUITheme.colorScheme.surfaceContainer, 12.dp),
     ) {
         reply.replyRows.forEach { nested ->
             Box(
@@ -366,14 +375,13 @@ private fun NestedFeed(feed: Entity, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(rememberSquircleShape(12.dp))
-            .background(COUITheme.colorScheme.surface)
+            .squircleSurface(COUITheme.colorScheme.surface, 12.dp)
             .combinedClickable(onClick = onClick)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (feed.pic.isNotEmpty()) {
-            NetworkImage(feed.pic, Modifier.size(40.dp).clip(rememberSquircleShape(8.dp)))
+            NetworkImage(feed.pic, Modifier.size(40.dp), cornerRadius = 8.dp)
             Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) {

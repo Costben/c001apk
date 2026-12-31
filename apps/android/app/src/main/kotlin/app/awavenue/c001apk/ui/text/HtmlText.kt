@@ -40,7 +40,6 @@ import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.text.HtmlCompat
-import app.awavenue.c001apk.ui.common.rememberSquircleShape
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -53,6 +52,7 @@ import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Photos
+import io.github.suqi8.coui.kmp.squircle.squircleBackground
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 private val emojiPattern = Regex("\\[[^\\]]+\\]")
@@ -287,8 +287,7 @@ private fun AuthorTag(tag: String, modifier: Modifier = Modifier) {
     val op = tag == "楼主"
     Box(
         modifier = modifier
-            .clip(rememberSquircleShape(4.dp))
-            .background(if (op) scheme.tertiaryContainer else scheme.secondaryContainer),
+            .squircleBackground(if (op) scheme.tertiaryContainer else scheme.secondaryContainer, 4.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(

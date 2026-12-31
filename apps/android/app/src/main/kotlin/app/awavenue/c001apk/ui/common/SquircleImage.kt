@@ -66,7 +66,7 @@ fun SquircleBitmapImage(
             contentDescription = contentDescription,
             contentScale = contentScale,
             alignment = alignment,
-            alpha = alpha,
+            alpha = { alpha },
             weight = weight,
         )
     } else {
@@ -97,7 +97,7 @@ internal fun SquircleAndroidBitmapCanvas(
     contentDescription: String? = null,
     contentScale: ContentScale = ContentScale.Crop,
     alignment: Alignment = Alignment.Center,
-    alpha: Float = 1f,
+    alpha: () -> Float = { 1f },
     weight: Float = SquircleDefaults.Weight,
     colorFilter: ColorFilter? = null,
 ) {
@@ -135,8 +135,10 @@ internal fun SquircleAndroidBitmapCanvas(
     }
 
     Canvas(modifier = modifier.then(semanticsModifier)) {
-        if (bitmap.isRecycled || size.width <= 0f || size.height <= 0f || alpha <= 0f) return@Canvas
-        drawRect(brush = brush, alpha = alpha, colorFilter = colorFilter)
+        // Reading the crossfade here invalidates just the draw node for each animation frame.
+        val opacity = alpha()
+        if (bitmap.isRecycled || size.width <= 0f || size.height <= 0f || opacity <= 0f) return@Canvas
+        drawRect(brush = brush, alpha = opacity, colorFilter = colorFilter)
     }
 }
 

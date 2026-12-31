@@ -1,6 +1,7 @@
 package app.awavenue.c001apk
 
 import android.app.Application
+import android.graphics.Paint
 import android.os.Build
 import app.awavenue.c001apk.data.AccountStore
 import app.awavenue.c001apk.data.AppSettings
@@ -98,7 +99,7 @@ class C001apkApp : Application(), SingletonImageLoader.Factory {
         localFollow = LocalFollowStore(this)
         blacklist = BlacklistStore(this)
         contentFilter = ContentFilterStore(this)
-        history = HistoryStore(this)
+        history = HistoryStore(this, appScope)
         drafts = DraftStore(this)
         searchHistory = SearchHistoryStore(this)
         productComparison = ProductComparisonStore()
@@ -135,6 +136,8 @@ class C001apkApp : Application(), SingletonImageLoader.Factory {
             CoolapkMcpReader(repository, session, blacklist, ::contentGate),
         )
         appScope.launch { mcpService.restore() }
+        // Warm Android's emoji fallback once, before a scrolling list first needs it.
+        appScope.launch(Dispatchers.Default) { Paint().measureText("😀") }
     }
 
     /**

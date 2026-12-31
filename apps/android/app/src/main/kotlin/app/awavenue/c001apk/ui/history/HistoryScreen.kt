@@ -43,7 +43,6 @@ import app.awavenue.c001apk.ui.LocalApp
 import app.awavenue.c001apk.ui.common.AppPullToRefresh
 import app.awavenue.c001apk.ui.common.NetworkImage
 import app.awavenue.c001apk.ui.common.ReturnTopController
-import app.awavenue.c001apk.ui.common.rememberSquircleShape
 import app.awavenue.c001apk.ui.common.appDialogButtonColors
 import app.awavenue.c001apk.ui.common.fromToday
 import app.awavenue.c001apk.ui.common.glassSource
@@ -418,7 +417,8 @@ private fun CloudHistoryRow(entry: CloudHistoryEntry, onClick: () -> Unit) {
         ) {
             NetworkImage(
                 url = entry.logo,
-                modifier = Modifier.size(42.dp).clip(rememberSquircleShape(10.dp)),
+                modifier = Modifier.size(42.dp),
+                cornerRadius = 10.dp,
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {

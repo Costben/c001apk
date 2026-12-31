@@ -172,39 +172,31 @@ fun FeedCard(
     val origin = rememberExpandOrigin(CardDefaults.CornerRadius, CardDefaults.defaultColors().color)
     val listState = LocalFeedListState.current
     val staggeredGridState = LocalFeedStaggeredGridState.current
-    val appBarBounds = LocalAppBarBounds.current
     val preview = LocalRouteTransition.current?.preview == true
     SideEffect {
         origin.listState = listState
         origin.staggeredGridState = staggeredGridState
         origin.rowKey = feed.id
     }
-    // The page this row lives on is disposed while another one covers it; when it comes back its
-    // rows are new. The host works out where the list must start while the page is still covered,
-    // so the row jumps there on the first measure instead of scrolling after it is on screen.
-    // The page is rebuilt on the way back; the host has already worked out where its list must
-    // start. Ask for that position in a SideEffect, which runs before the first layout, so the
-    // first frame the user sees is already the final one instead of the old position.
-    SideEffect {
-        if (preview) return@SideEffect
-        val state = listState ?: return@SideEffect
-        val pending = appBarBounds.pendingReturnFor(feed.id) ?: return@SideEffect
-        val target = pending.target ?: return@SideEffect
-        state.requestScrollToItem(target.index, target.offset)
-        appBarBounds.clearReturn(feed.id)
-    }
-    // A return without a precomputed target still has to clear the bar; that one has to measure
-    // the rebuilt row, so it runs after the first frames.
-    LaunchedEffect(feed.id, listState, preview) {
-        if (preview || listState == null) return@LaunchedEffect
-        repeat(4) {
-            val pending = appBarBounds.pendingReturnFor(feed.id)
-            if (pending != null) {
-                appBarBounds.alignReturnedRow(feed.id, origin, listState)
-                appBarBounds.clearReturn(feed.id)
-                return@LaunchedEffect
+    // Main stays composed and the host aligns its card directly. Only rebuilt pages receive a
+    // pending return, so scrolling the main feed needn't start a four-frame job per new card.
+    if (!preview && listState != null && origin.page?.route != Route.Main) {
+        val appBarBounds = LocalAppBarBounds.current
+        SideEffect {
+            val target = appBarBounds.pendingReturnFor(feed.id)?.target ?: return@SideEffect
+            listState.requestScrollToItem(target.index, target.offset)
+            appBarBounds.clearReturn(feed.id)
+        }
+        // A return without a precomputed target needs the rebuilt row's measured coordinates.
+        LaunchedEffect(feed.id, listState) {
+            repeat(4) {
+                if (appBarBounds.pendingReturnFor(feed.id) != null) {
+                    appBarBounds.alignReturnedRow(feed.id, origin, listState)
+                    appBarBounds.clearReturn(feed.id)
+                    return@LaunchedEffect
+                }
+                withFrameNanos { }
             }
-            withFrameNanos { }
         }
     }
     val openFeed = rememberHapticClick { navigator.push(Route.Feed(feed.id, preview = feed), origin) }

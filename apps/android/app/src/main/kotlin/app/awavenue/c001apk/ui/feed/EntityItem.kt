@@ -61,6 +61,7 @@ import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.ChevronForward
 import io.github.suqi8.coui.kmp.squircle.squircleBackground
+import io.github.suqi8.coui.kmp.squircle.squircleClip
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.delay
 
@@ -128,6 +129,7 @@ fun EntityItem(
                 reply = item,
                 onOpenFeed = { openLink(item.url, "") },
                 modifier = padded,
+                containerHorizontalPadding = 0.dp,
                 onBlock = onBlock,
                 onDelete = onDelete,
                 onLike = onLike,
@@ -146,7 +148,7 @@ fun EntityItem(
         item.entityType in UserRowTypes -> {
             val navigator = LocalNavigator.current
             val openLink = rememberLinkOpener()
-            UserRow(item) {
+            UserRow(item, modifier = padded) {
                 val uid = if (item.entityType == "contacts") {
                     item.contactUid
                 } else {
@@ -532,7 +534,7 @@ private fun IconScrollCard(item: Entity, modifier: Modifier) {
                     Column(
                         Modifier
                             .width(cell)
-                            .clip(rememberSquircleShape(12.dp))
+                            .squircleClip(12.dp)
                             .clickable(onClick = rememberHapticClick { openLink(entry.url, entry.title) })
                             .padding(5.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -556,12 +558,12 @@ private fun MiniItem(entry: Entity, modifier: Modifier = Modifier, maxLines: Int
     val openLink = rememberLinkOpener()
     Row(
         modifier
-            .clip(rememberSquircleShape(8.dp))
+            .squircleClip(8.dp)
             .clickable(onClick = rememberHapticClick { openLink(entry.url, entry.title) })
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        NetworkImage(entry.logo.ifEmpty { entry.pic }, Modifier.size(18.dp).clip(rememberSquircleShape(4.dp)))
+        NetworkImage(entry.logo.ifEmpty { entry.pic }, Modifier.size(18.dp), cornerRadius = 4.dp)
         Spacer(Modifier.width(6.dp))
         Text(entry.title, style = COUITheme.textStyles.footnote1, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
     }
@@ -620,8 +622,9 @@ private fun EntityRowCard(item: Entity, modifier: Modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             NetworkImage(
                 image,
-                Modifier.size(44.dp).clip(if (isUser) CircleShape else rememberSquircleShape(12.dp)),
+                Modifier.size(44.dp).then(if (isUser) Modifier.clip(CircleShape) else Modifier),
                 contentDescription = title,
+                cornerRadius = if (isUser) 0.dp else 12.dp,
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {

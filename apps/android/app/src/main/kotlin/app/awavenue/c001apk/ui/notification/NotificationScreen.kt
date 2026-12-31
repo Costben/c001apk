@@ -116,6 +116,8 @@ import io.github.suqi8.coui.kmp.icon.extended.GridView
 import io.github.suqi8.coui.kmp.icon.extended.Reply
 import io.github.suqi8.coui.kmp.icon.line.NavFollow
 import io.github.suqi8.coui.kmp.overlay.OverlayCascadingListPopup
+import io.github.suqi8.coui.kmp.squircle.squircleClip
+import io.github.suqi8.coui.kmp.squircle.squircleSurface
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.overScrollVertical
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -605,7 +607,8 @@ private fun NotificationList(
                         // sending one notification per like.
                         item.likeUserInfo != null || item.string("likeUid").isNotEmpty() -> LikeCard(item)
 
-                        else -> EntityItem(item)
+                        // The LazyColumn already applies the 10dp side inset for every row type.
+                        else -> EntityItem(item, horizontalPadding = 0.dp)
                     }
                 }
                 item(contentType = "footer") { Footer(viewModel.footer, viewModel::retryFooter, viewModel::continueFiltered) }
@@ -703,13 +706,13 @@ private fun RowScope.ShortcutTile(
     Column(
         Modifier
             .weight(1f)
-            .clip(rememberSquircleShape(16.dp))
+            .squircleClip(16.dp)
             .clickable(onClick = rememberHapticClick(onClick = onClick))
             .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            Modifier.size(52.dp).clip(rememberSquircleShape(17.dp)).background(colors.first),
+            Modifier.size(52.dp).squircleSurface(colors.first, 17.dp),
             contentAlignment = Alignment.Center,
         ) {
             Icon(icon, contentDescription = label, modifier = Modifier.size(26.dp), tint = colors.second)

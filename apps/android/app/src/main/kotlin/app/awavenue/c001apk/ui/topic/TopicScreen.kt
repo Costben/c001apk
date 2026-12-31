@@ -868,10 +868,19 @@ private fun TopicPage(tag: String?, id: String?) {
             // search is open the panel is what the bar's field sees, so it has to be the content
             // that layer records instead of the list the panel covers.
             Box(Modifier.fillMaxSize().glassSource(backdrop)) {
+                val topicRouteTransition = LocalRouteTransition.current
+                val topicRouteSettled by remember(topicRouteTransition) {
+                    derivedStateOf {
+                        topicRouteTransition == null ||
+                            (!topicRouteTransition.preview &&
+                                !topicRouteTransition.exiting() &&
+                                topicRouteTransition.progress() >= 0.999f)
+                    }
+                }
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize(),
-                    beyondViewportPageCount = 1,
+                    beyondViewportPageCount = if (topicRouteSettled) 1 else 0,
                 ) { page ->
                     val tab = tabList[page]
                     val discuss = entityType == "product" && tab.title == "讨论"

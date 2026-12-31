@@ -48,7 +48,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.awavenue.c001apk.BuildConfig
 import app.awavenue.c001apk.data.BlacklistStore
 import app.awavenue.c001apk.data.CoolapkRepository
-import app.awavenue.c001apk.data.Protocol
 import app.awavenue.c001apk.model.Entity
 import app.awavenue.c001apk.network.ApiFailure
 import app.awavenue.c001apk.network.ApiFailureKind
@@ -58,6 +57,7 @@ import app.awavenue.c001apk.ui.common.TopBarIconButton
 import app.awavenue.c001apk.ui.common.appDialogButtonColors
 import app.awavenue.c001apk.ui.common.glassSource
 import app.awavenue.c001apk.ui.common.rememberGlassBackdrop
+import app.awavenue.c001apk.ui.common.rememberLinkOpener
 import app.awavenue.c001apk.ui.common.toast
 import app.awavenue.c001apk.ui.feed.FooterStatus
 import app.awavenue.c001apk.ui.feed.ListStatus
@@ -396,7 +396,7 @@ private fun Reply2ReplyContent(
     nestedScrollConnection: NestedScrollConnection? = null,
     onReply: (replyId: String, username: String) -> Unit,
 ) {
-    val navigator = LocalNavigator.current
+    val openLink = rememberLinkOpener()
     when (val status = viewModel.status) {
         ListStatus.Loading -> Box(
             Modifier.fillMaxSize().padding(contentPadding),
@@ -450,9 +450,7 @@ private fun Reply2ReplyContent(
                     ReplyCard(
                         reply = reply,
                         onOpenFeed = {
-                            navigator.push(
-                                Route.Web(reply.url.ifEmpty { "${Protocol.URL_COOLAPK}/feed/$replyId" }),
-                            )
+                            openLink(reply.url.ifEmpty { "/feed/$replyId" }, "")
                         },
                         isReply2Reply = true,
                         isTopReply = origin != null && index == 0,

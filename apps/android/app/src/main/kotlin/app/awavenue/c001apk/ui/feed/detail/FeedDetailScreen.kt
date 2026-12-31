@@ -120,6 +120,7 @@ import io.github.suqi8.coui.kmp.icon.extended.More
 import io.github.suqi8.coui.kmp.icon.extended.Reply
 import io.github.suqi8.coui.kmp.overlay.OverlayDialog
 import io.github.suqi8.coui.kmp.overlay.OverlayLoadingDialog
+import io.github.suqi8.coui.kmp.squircle.squircleSurface
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.overScrollVertical
 import kotlinx.coroutines.CancellationException
@@ -715,6 +716,7 @@ private fun LazyListScope.replySectionItems(
             ) { index, reply ->
                 val app = LocalApp.current
                 val navigator = LocalNavigator.current
+                val openLink = rememberLinkOpener()
                 ReplyRevealCrossfadeContainer(
                     crossfading = replyCrossfading,
                     revealAlpha = { replyRevealAlpha.value },
@@ -749,8 +751,7 @@ private fun LazyListScope.replySectionItems(
                             ReplyCard(
                                 reply = reply,
                                 onOpenFeed = {
-                                    val url = reply.url.ifEmpty { "${Protocol.URL_COOLAPK}/feed/$id" }
-                                    navigator.push(Route.Web(url))
+                                    openLink(reply.url.ifEmpty { "/feed/$id" }, "")
                                 },
                                 isTopReply = reply.id == viewModel.pinnedReplyId,
                                 canPin = viewModel.feedUid.isNotEmpty() &&
@@ -1077,7 +1078,7 @@ private fun ExtraLink(feed: Entity) {
     val openLink = rememberLinkOpener()
     InsetBlock(onClick = { openLink(feed.extraUrl, feed.extraTitle) }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            NetworkImage(feed.extraPic, Modifier.size(40.dp).clip(rememberSquircleShape(8.dp)))
+            NetworkImage(feed.extraPic, Modifier.size(40.dp), cornerRadius = 8.dp)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(feed.extraTitle.ifEmpty { feed.extraUrl }, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1102,8 +1103,7 @@ private fun InsetBlock(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(rememberSquircleShape(12.dp))
-            .background(COUITheme.colorScheme.surface)
+            .squircleSurface(COUITheme.colorScheme.surface, 12.dp)
             .then(
                 if (onClick != null || onLongClick != null) {
                     Modifier.combinedClickable(onClick = { onClick?.invoke() }, onLongClick = onLongClick)

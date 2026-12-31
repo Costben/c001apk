@@ -36,13 +36,25 @@ sealed interface Body {
     data class Text(val content: String, val contentType: String) : Body
 }
 
-class HttpResponse(
+class HttpResponse private constructor(
     val code: Int,
     val body: String,
-    val captchaVerification: String? = null,
-    val setCookies: List<String> = emptyList(),
-    val location: String? = null,
+    val captchaVerification: String?,
+    val setCookies: List<String>,
+    val location: String?,
+    internal val jsonObject: JsonObject?,
 ) {
+    constructor(
+        code: Int,
+        body: String,
+        captchaVerification: String? = null,
+        setCookies: List<String> = emptyList(),
+        location: String? = null,
+    ) : this(code, body, captchaVerification, setCookies, location, parseApiJson(body))
+
+    internal fun withVerification(result: String) =
+        HttpResponse(code, body, result, setCookies, location, jsonObject)
+
     /** The redirect target of an unfollowed 302, or null when the header is absent. */
     val redirectTarget: String? get() = location
 }
@@ -104,22 +116,20 @@ class ApiClient(
 
     /** Decodes the response envelope, so a business failure surfaces as [ApiFailure]. */
     suspend fun getJson(url: String, query: Map<String, Any?> = emptyMap(), skipCaptcha: Boolean = false): JsonObject =
-        get(url, query, skipCaptcha).let { readApiObject(it.code, it.body) }
+        readApiObject(get(url, query, skipCaptcha))
 
     suspend fun postJson(
         url: String,
         query: Map<String, Any?> = emptyMap(),
         body: Body = Body.None,
         skipCaptcha: Boolean = false,
-    ): JsonObject = post(url, query, body, skipCaptcha).let { readApiObject(it.code, it.body) }
+    ): JsonObject = readApiObject(post(url, query, body, skipCaptcha))
 
     /** Binary responses: captcha images and saved pictures. */
     suspend fun getBytes(url: String, query: Map<String, Any?> = emptyMap()): ByteArray {
         val httpUrl = url.toHttpUrl().newBuilder().apply { query.forEach { (k, v) -> if (v != null) addQueryParameter(k, v.toString()) } }.build()
         val request = Request.Builder().url(httpUrl).header("Accept", "image/*,*/*;q=0.8").get().build()
-        val response = noRedirectHttp.newCall(request).await()
-        if (response.code !in 200..299) throw ApiFailure.http(response.code)
-        return response.bytes
+        return noRedirectHttp.newCall(request).awaitBytes()
     }
 
     /**
@@ -132,9 +142,7 @@ class ApiClient(
             .header("Accept", "image/*,*/*;q=0.8")
             .get()
             .build()
-        val response = http.newCall(request).await()
-        if (response.code !in 200..299) throw ApiFailure.http(response.code)
-        return response.bytes
+        return http.newCall(request).awaitBytes()
     }
 
     private suspend fun request(
@@ -165,13 +173,16 @@ class ApiClient(
         val builder = Request.Builder().url(url)
         accept?.let { builder.header("Accept", it) }
         builder.method(method, body.toRequestBody(method))
-        val raw = client.newCall(builder.build()).await()
-        return HttpResponse(
-            code = raw.code,
-            body = raw.body,
-            setCookies = raw.headers.values("Set-Cookie"),
-            location = raw.headers["Location"],
-        )
+        // Decode once on the OkHttp worker. Challenge detection and the repository share the
+        // same JSON tree even when the suspended caller resumes on the main thread.
+        return client.newCall(builder.build()).await { response ->
+            HttpResponse(
+                code = response.code,
+                body = response.body.bytes().decodeToString(),
+                setCookies = response.headers.values("Set-Cookie"),
+                location = response.headers["Location"],
+            )
+        }
     }
 
     private suspend fun verifyAndRetry(
@@ -188,7 +199,7 @@ class ApiClient(
         if (skip || verifying.get() || captchaVerifier == null) return response
         if (url.scheme != "https" || url.host !in API_HOSTS) return response
         if (session() != before) return response
-        val challenge = CaptchaChallenge.fromBody(response.body) ?: return response
+        val challenge = CaptchaChallenge.fromJson(response.jsonObject) ?: return response
         val verifier = captchaVerifier ?: return response
         if (challenge.usesCookie) captchaCookie = null
 
@@ -208,13 +219,7 @@ class ApiClient(
             session() != before ||
             settings.deviceParams.xAppDevice != device
         ) {
-            return HttpResponse(
-                response.code,
-                response.body,
-                captchaVerification = if (proof == null) "cancelled" else "incomplete",
-                setCookies = response.setCookies,
-                location = response.location,
-            )
+            return response.withVerification(if (proof == null) "cancelled" else "incomplete")
         }
 
         // Replayed exactly once, straight through execute: no verification loop. `url` already
@@ -229,8 +234,8 @@ class ApiClient(
                 request("POST", url.toString(), emptyMap(), body.withField(challenge.field, proof), true, followRedirects, accept)
         }
         // A cookie the server still challenges is spent; keeping it would only fail every request.
-        if (challenge.usesCookie && CaptchaChallenge.fromBody(verified.body) != null) captchaCookie = null
-        return HttpResponse(verified.code, verified.body, "submitted", verified.setCookies, verified.location)
+        if (challenge.usesCookie && CaptchaChallenge.fromJson(verified.jsonObject) != null) captchaCookie = null
+        return verified.withVerification("submitted")
     }
 
     // OkHttp rejects any body on GET, so the empty one has to be null rather than zero-length.
@@ -344,19 +349,19 @@ internal fun withValidation(cookie: String, validation: String?): String = when 
     else -> "$cookie; validate=$validation"
 }
 
-private class RawResponse(code: Int, val bytes: ByteArray, val headers: okhttp3.Headers) {
-    val code = code
-    val body: String by lazy { bytes.decodeToString() }
+private suspend fun Call.awaitBytes(): ByteArray = await { response ->
+    if (response.code !in 200..299) throw ApiFailure.http(response.code)
+    response.body.bytes()
 }
 
 /** Runs the call on OkHttp's dispatcher and reads the body there, never on the caller's thread. */
-private suspend fun Call.await(): RawResponse = suspendCancellableCoroutine { continuation ->
+private suspend fun <T> Call.await(read: (Response) -> T): T = suspendCancellableCoroutine { continuation ->
     continuation.invokeOnCancellation { cancel() }
     enqueue(object : Callback {
         override fun onResponse(call: Call, response: Response) {
             val result = try {
-                response.use { RawResponse(it.code, it.body.bytes(), it.headers) }
-            } catch (e: IOException) {
+                response.use(read)
+            } catch (e: Exception) {
                 continuation.resumeWithException(e)
                 return
             }

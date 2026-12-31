@@ -10,7 +10,6 @@ import app.awavenue.c001apk.network.FilePart
 import app.awavenue.c001apk.network.HttpResponse
 import app.awavenue.c001apk.network.readActionObject
 import app.awavenue.c001apk.network.readApiObject
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -429,7 +428,7 @@ class CoolapkRepository(
     suspend fun productConfigInfo(id: String): JsonObject {
         val response = api.get(Api.PRODUCT_CONFIG_INFO, mapOf("id" to id))
         if (response.code !in 200..299) throw ApiFailure.http(response.code)
-        val root = runCatching { Json.parseToJsonElement(response.body) as? JsonObject }.getOrNull()
+        val root = response.jsonObject
             ?: throw ApiFailure(ApiFailureKind.InvalidResponse, "参数响应格式异常，请稍后重试")
         if (root["dataRows"] == null && root["data"] == null) {
             val message = (root["message"] as? JsonPrimitive)?.content.orEmpty()
@@ -630,7 +629,7 @@ class CoolapkRepository(
                 ),
             ),
         )
-        val json = runCatching { Json.parseToJsonElement(response.body) as? JsonObject }.getOrNull()
+        val json = response.jsonObject
             ?: throw ApiFailure(ApiFailureKind.InvalidResponse, "登录响应格式异常，请稍后重试")
         val status = (json["status"] as? JsonPrimitive)?.content.orEmpty()
         val message = (json["message"] as? JsonPrimitive)?.content.orEmpty()

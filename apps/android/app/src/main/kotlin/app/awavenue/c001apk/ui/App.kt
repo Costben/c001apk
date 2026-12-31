@@ -3,6 +3,7 @@ package app.awavenue.c001apk.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.text.LocalBackgroundTextMeasurementExecutor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -21,14 +22,22 @@ import app.awavenue.c001apk.ui.theme.AppTheme
 import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.blur.LocalBackdrop
 import io.github.suqi8.coui.kmp.utils.COUIPopupUtils.Companion.COUIPopupHost
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 
 val LocalApp = staticCompositionLocalOf<C001apkApp> { error("C001apkApp not provided") }
 
+// Let prefetched list items shape text before layout, with at most one background job at a time.
+private val textMeasurementExecutor = Dispatchers.Default.limitedParallelism(1).asExecutor()
+
 @Composable
 fun App(app: C001apkApp, deepLinks: Flow<String> = emptyFlow()) {
-    CompositionLocalProvider(LocalApp provides app) {
+    CompositionLocalProvider(
+        LocalApp provides app,
+        LocalBackgroundTextMeasurementExecutor provides textMeasurementExecutor,
+    ) {
         AppTheme(
             darkMode = app.settings.darkMode,
             dynamicColor = app.settings.dynamicColor,

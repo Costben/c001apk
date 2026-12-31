@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -32,7 +31,7 @@ val UserRowTypes = setOf("user", "contacts", "recentHistory")
  * carries its counterpart in `userInfo` or `fUserInfo` depending on who followed whom.
  */
 @Composable
-fun UserRow(item: Entity, onClick: () -> Unit) {
+fun UserRow(item: Entity, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val type = item.entityType
     val userInfo = item.obj("userInfo")
     val fUserInfo = item.obj("fUserInfo")
@@ -62,7 +61,7 @@ fun UserRow(item: Entity, onClick: () -> Unit) {
     }
 
     Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        modifier = modifier.fillMaxWidth(),
         insideMargin = PaddingValues(10.dp),
         onClick = rememberHapticClick(onClick = onClick),
     ) {

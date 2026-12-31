@@ -47,7 +47,6 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
-import app.awavenue.c001apk.ui.common.rememberSquircleShape
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -56,7 +55,6 @@ import app.awavenue.c001apk.ui.LocalApp
 import app.awavenue.c001apk.ui.common.NetworkImage
 import app.awavenue.c001apk.ui.common.imageSize
 import app.awavenue.c001apk.ui.common.openCoolapkLink
-import app.awavenue.c001apk.ui.common.rememberSquircleShape
 import app.awavenue.c001apk.ui.common.thumbnail
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.Route
@@ -65,6 +63,8 @@ import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Photos
+import io.github.suqi8.coui.kmp.squircle.squircleClip
+import io.github.suqi8.coui.kmp.squircle.squircleSurface
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 private val emojiPattern = Regex("\\[[^\\]]+\\]")
@@ -296,8 +296,7 @@ private fun CodeBlock(block: MdBlock.Code, fontSize: TextUnit) {
         Modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp)
-            .clip(rememberSquircleShape(8.dp))
-            .background(scheme.surfaceContainerHighest)
+            .squircleSurface(scheme.surfaceContainerHighest, 8.dp)
             .horizontalScroll(rememberScrollState())
             .padding(12.dp),
     ) {
@@ -484,7 +483,7 @@ private fun MarkdownImage(
                 Modifier
                     .width(imageWidth)
                     .height(imageHeight)
-                    .clip(rememberSquircleShape(12.dp))
+                    .squircleClip(12.dp)
                     .clickable { onOpenImage(url) },
             ) {
                 NetworkImage(
@@ -492,6 +491,7 @@ private fun MarkdownImage(
                     Modifier.fillMaxSize(),
                     contentDescription = alt,
                     contentScale = ContentScale.FillBounds,
+                    cornerRadius = 12.dp,
                 )
             }
             if (alt.isNotEmpty()) {

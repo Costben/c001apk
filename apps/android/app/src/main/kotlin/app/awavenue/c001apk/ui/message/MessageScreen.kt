@@ -30,6 +30,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.awavenue.c001apk.data.FavHistoryItem
 import app.awavenue.c001apk.data.HistoryCardMode
 import app.awavenue.c001apk.data.HistoryType
 import app.awavenue.c001apk.data.InAppUpdater
@@ -359,31 +361,11 @@ private fun MessageList(
     val navigator = LocalNavigator.current
     val listState = rememberLazyListState()
     BindScrollToTop(listState)
-    // Parse and shorten once per history change, not every time the card scrolls back in.
-    val history = remember(app.history.historyFeeds) {
-        app.history.list(HistoryType.History).map { item ->
-            val text = plainText(item.message)
-            val snippet = when {
-                text.length > 80 -> text.take(80) + "…"
-                item.message.length >= 150 -> "$text…"
-                else -> text
-            }
-            HistoryPreview(
-                id = item.id,
-                avatar = item.userAvatar,
-                title = if (item.username.isEmpty()) "动态" else "${item.username}的动态",
-                snippet = snippet,
-                time = item.time,
-                feed = item.asEntity(),
-            )
-        }
-    }
     val context = LocalContext.current
     val settings = app.settings
     val localFollows = app.localFollow.users
     val drafts = app.drafts.drafts
     val downloads = ApkDownloadManager.allEntries()
-    val historyRows = if (settings.historyCardMode == HistoryCardMode.Full) history else history.take(5)
 
     AppPullToRefresh(
         isRefreshing = refreshing,
@@ -429,6 +411,13 @@ private fun MessageList(
                     )
                 }
                 item(key = "history", contentType = "history") {
+                    // The pager retains this tab while another page records a visit. Read history
+                    // here so only this card changes, and limit the rows before parsing any HTML.
+                    val mode = settings.historyCardMode
+                    val historyRows = remember(app.history.historyFeeds, mode) {
+                        val entries = app.history.list(HistoryType.History)
+                        if (mode == HistoryCardMode.Full) entries else entries.take(5)
+                    }
                     PreviewCard(
                         title = "浏览历史",
                         onClick = { navigator.push(Route.History(HistoryType.History)) },
@@ -436,7 +425,9 @@ private fun MessageList(
                         if (historyRows.isEmpty()) {
                             PreviewEmpty("暂无浏览记录")
                         } else {
-                            historyRows.forEach { item -> HistoryPreviewRow(item) }
+                            historyRows.forEach { item ->
+                                key(item.id) { HistoryPreviewRow(item) }
+                            }
                         }
                     }
                 }
@@ -623,19 +614,18 @@ private fun PreviewRow(
     }
 }
 
-private class HistoryPreview(
-    val id: String,
-    val avatar: String,
-    val title: String,
-    val snippet: String,
-    val time: Long,
-    val feed: Entity,
-)
-
 @Composable
-private fun HistoryPreviewRow(item: HistoryPreview) {
+private fun HistoryPreviewRow(item: FavHistoryItem) {
     val navigator = LocalNavigator.current
     val listState = LocalFeedListState.current
+    val snippet = remember(item.message) {
+        val text = plainText(item.message)
+        when {
+            text.length > 80 -> text.take(80) + "…"
+            item.message.length >= 150 -> "$text…"
+            else -> text
+        }
+    }
     // The row is transparent on the card, so its frame starts in the card's colour with square
     // corners; the post then grows out of the line the user actually tapped.
     val origin = rememberExpandOrigin(0.dp, CardDefaults.defaultColors().color)
@@ -645,14 +635,14 @@ private fun HistoryPreviewRow(item: HistoryPreview) {
         origin.rowKey = item.id
     }
     PreviewRow(
-        avatar = item.avatar,
-        title = item.title,
-        subtitle = item.snippet,
+        avatar = item.userAvatar,
+        title = if (item.username.isEmpty()) "动态" else "${item.username}的动态",
+        subtitle = snippet,
         trailing = fromToday(item.time / 1000),
         // A preview row is the post itself: opening it should not require going through the full
         // history list first. The card preview keeps the page from having to load before it can
         // draw the row it grows out of.
-        onClick = { navigator.push(Route.Feed(item.id, preview = item.feed), origin) },
+        onClick = { navigator.push(Route.Feed(item.id, preview = item.asEntity()), origin) },
         origin = origin,
     )
 }

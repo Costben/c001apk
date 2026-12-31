@@ -1,6 +1,8 @@
 package app.awavenue.c001apk.network
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -12,6 +14,30 @@ class ApiFailureTest {
     fun acceptsSuccessfulEnvelope() {
         val obj = readApiObject(200, """{"data":[{"entityType":"feed"}]}""")
         assertEquals(true, obj.containsKey("data"))
+    }
+
+    @Test
+    fun envelopeReadersReuseTheResponseTreeAndKeepTheirOwnValidationRules() {
+        val list = HttpResponse(200, """{"data":[{"entityType":"feed"}]}""")
+        assertNull(CaptchaChallenge.fromJson(list.jsonObject))
+        assertSame(list.jsonObject, readApiObject(list))
+        val verified = list.withVerification("submitted")
+        assertSame(list.jsonObject, readApiObject(verified))
+        assertEquals("submitted", verified.captchaVerification)
+        assertNull(list.captchaVerification)
+        val action = HttpResponse(200, """{"status":1,"message":"完成"}""")
+        assertSame(action.jsonObject, readActionObject(action))
+        assertEquals(ApiFailureKind.InvalidResponse, assertThrows(ApiFailure::class.java) { readApiObject(action) }.kind)
+    }
+
+    @Test
+    fun verificationAndErrorClassificationShareOneEnvelope() {
+        val challenge = HttpResponse(200, """{"messageStatus":"err_request_captcha_v2","messageExtra":{"captchaField":""}}""")
+        assertEquals(true, CaptchaChallenge.fromJson(challenge.jsonObject)?.usesCookie)
+        assertEquals(ApiFailureKind.Captcha, assertThrows(ApiFailure::class.java) { readApiObject(challenge) }.kind)
+        val page = HttpResponse(502, "<html>Bad Gateway</html>")
+        assertNull(page.jsonObject)
+        assertEquals(ApiFailureKind.Http, assertThrows(ApiFailure::class.java) { readApiObject(page) }.kind)
     }
 
     @Test
