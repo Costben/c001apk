@@ -1,5 +1,6 @@
 package app.awavenue.c001apk.ui.nav
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import app.awavenue.c001apk.ui.image.restSize
 import org.junit.Assert.assertEquals
@@ -594,5 +595,101 @@ class ExpandTransitionTest {
                 cardBackdropTailOnMain = true,
             ),
         )
+    }
+
+    @Test
+    fun computeExpandClipGeometryMatchesFrameScaleHeightAndCornerInterpolation() {
+        val host = Size(1272f, 2772f)
+        val bounds = Rect(38f, 400f, 1234f, 1000f) // 1196 x 600
+        val start = checkNotNull(
+            computeExpandClipGeometry(
+                bounds = bounds,
+                hostSize = host,
+                progress = 0f,
+                originRadiusPx = 48f,
+                screenRadiusPx = 140f,
+            ),
+        )
+        assertEquals(1196f / 1272f, start.scale, 1e-4f)
+        assertEquals(600f / start.scale, start.unscaledHeight, 1e-2f)
+        assertEquals(48f / start.scale, start.unscaledRadiusPx, 1e-2f)
+
+        val end = checkNotNull(
+            computeExpandClipGeometry(
+                bounds = bounds,
+                hostSize = host,
+                progress = 1f,
+                originRadiusPx = 48f,
+                screenRadiusPx = 140f,
+            ),
+        )
+        assertEquals(1f, end.scale, 1e-4f)
+        assertEquals(2772f, end.unscaledHeight, 1e-2f)
+        assertEquals(140f, end.unscaledRadiusPx, 1e-2f)
+
+        assertNull(computeExpandClipGeometry(bounds, Size(0f, 2772f), 0.5f, 48f, 140f))
+        assertTrue(canUseGpuExpandMask(host))
+        assertFalse(canUseGpuExpandMask(Size(5000f, 2772f)))
+    }
+
+    @Test
+    fun unifiedExpandFrameScaleCropAndBottomBarHandoffMatchCobo() {
+        val density = androidx.compose.ui.unit.Density(3f)
+        val tallBounds = Rect(36f, 240f, 1044f, 2800f)
+        val bounce = with(density) {
+            computeExpandFrame(
+                bounds = tallBounds,
+                stageWidth = 1080f,
+                stageHeight = 2400f,
+                dragOffset = androidx.compose.ui.geometry.Offset.Zero,
+                p = -0.015f,
+                exiting = true,
+            )
+        }
+        assertTrue(bounce.width < tallBounds.width)
+        assertTrue(bounce.height < tallBounds.height)
+
+        assertEquals(
+            0.9f,
+            computeExpandScale(
+                frameWidth = 900f,
+                frameHeight = 3600f,
+                visibleWidth = 1000f,
+                visibleHeight = 2000f,
+                cropDetailCard = true,
+            ),
+            1e-4f,
+        )
+        assertEquals(
+            0.9f,
+            computeExpandScale(
+                frameWidth = 900f,
+                frameHeight = 3600f,
+                visibleWidth = 1000f,
+                visibleHeight = 2000f,
+                cropDetailCard = false,
+            ),
+            1e-4f,
+        )
+
+        val exitFolded = computeDetailExpandCrop(
+            enabled = true,
+            leftInsetPx = 36f,
+            rightInsetPx = 36f,
+            topInsetPx = 180f,
+            p = 0.24f,
+            exiting = true,
+        )
+        assertEquals(36f, exitFolded.left, 1e-2f)
+        assertEquals(36f, exitFolded.right, 1e-2f)
+        assertEquals(180f, exitFolded.top, 1e-2f)
+
+        val bar = AppBarBounds().apply { reportBottomBar(top = 2100f, height = 220f) }
+        val overlapping = Rect(36f, 240f, 1044f, 2400f)
+        val clear = Rect(36f, 240f, 1044f, 2000f)
+        assertFalse(bar.acceptsReturningCard(overlapping, ExpandReturnFadeStart + 0.01f))
+        assertTrue(bar.acceptsReturningCard(overlapping, ExpandReturnFadeStart))
+        assertTrue(bar.acceptsReturningCard(overlapping, -0.015f))
+        assertFalse(bar.acceptsReturningCard(clear, 0.1f))
     }
 }

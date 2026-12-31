@@ -90,6 +90,7 @@ import app.awavenue.c001apk.ui.nav.LocalMainPager
 import app.awavenue.c001apk.ui.nav.LocalNavigator
 import app.awavenue.c001apk.ui.nav.NotificationType
 import app.awavenue.c001apk.ui.nav.Route
+import app.awavenue.c001apk.ui.nav.RouteScrollToTop
 import app.awavenue.c001apk.ui.notification.NotificationScreen
 import app.awavenue.c001apk.ui.settings.AutomaticUpdateCheck
 import app.awavenue.c001apk.ui.settings.SettingsScreen
@@ -349,7 +350,14 @@ private fun MainContent(
                 Modifier
                     .fillMaxWidth()
                     .padding(bottom = maxOf(BottomFloatingNavigationBarDefaults.navigationBarPadding(), 14.dp))
-                    .onGloballyPositioned { barOrigin = it.positionInRoot() }
+                    .onGloballyPositioned {
+                        barOrigin = it.positionInRoot()
+                        if (dualPaneBottomBarHost == null && !searchOpen) {
+                            appBarBounds.reportBottomBar(it.positionInRoot().y, it.size.height.toFloat())
+                        } else {
+                            appBarBounds.clearBottomBar()
+                        }
+                    }
                     .onSizeChanged {
                         barHeightPx = it.height
                         if (dualPaneBottomBarHost != null && it.height > 0) {
@@ -663,8 +671,14 @@ private fun MainContent(
             }
         }
     }
-    DisposableEffect(dualPaneBottomBarHost) {
+    DisposableEffect(dualPaneBottomBarHost, searchOpen) {
+        if (dualPaneBottomBarHost != null || searchOpen) {
+            appBarBounds.clearBottomBar()
+        }
         onDispose {
+            if (dualPaneBottomBarHost == null) {
+                appBarBounds.clearBottomBar()
+            }
             if (dualPaneBottomBarHost != null) {
                 dualPaneBottomBarHost.content = null
                 dualPaneBottomBarHost.leftPaneBackdrop = null
@@ -689,11 +703,16 @@ private fun MainContent(
             }
         },
     ) { padding ->
-        // Detach the underlying tabs from the shared root ScrollToTopController instead of
-        // calling ScrollToTopBlocker, which would increment blockerCount and disable tap-to-top
-        // on every overlay route pushed over MainScreen.
-        ScrollToTopPage(active = !coveredByOverlay) {
+        RouteScrollToTop(active = !coveredByOverlay) {
             CompositionLocalProvider(LocalAppFilter provides appFilter, LocalMainPager provides pagerState) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            drawContent()
+                            appBarBounds.returningCard?.invoke(this)
+                        },
+                ) {
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier
@@ -798,6 +817,7 @@ private fun MainContent(
                             )
                         }
                     }
+                }
                 }
 
                 AppFilterSearchPanel(

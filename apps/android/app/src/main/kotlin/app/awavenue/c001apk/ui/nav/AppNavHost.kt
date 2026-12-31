@@ -216,6 +216,22 @@ fun AppNavHost(
     val slideShape = remember(screenCornerRadius, squircle) {
         SquircleShape(screenCornerRadius, squircleEnabled = squircle)
     }
+    val gpuSlideCornerMask = remember(squircle) {
+        if (squircle && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            ExpandCornerMask()
+        } else {
+            null
+        }
+    }
+    var warmupSlideCorners by remember { mutableStateOf(false) }
+    LaunchedEffect(gpuSlideCornerMask, screenCornerRadius) {
+        if (gpuSlideCornerMask != null && screenCornerRadius > 0.dp) {
+            delay(350L)
+            warmupSlideCorners = true
+            withFrameNanos { }
+            warmupSlideCorners = false
+        }
+    }
 
     // How far the back gesture has pulled the top page: 1 at rest, 0 once it is fully away. It is
     // read in layer blocks, so a running gesture never recomposes the page.
@@ -612,8 +628,25 @@ fun AppNavHost(
                 return if (index > 0) navigator.stack[index - 1] else origin?.page
             }
 
+            fun cardExpandBackdropProgress(): Float {
+                val currentLeaving = currentLeavingCardExpand()
+                val animValue = when {
+                    currentLeaving != null && !backdropCommitSnapped ->
+                        minOf(cardBackdropAnim.value, currentLeaving.exitStartProgress)
+                    else -> cardBackdropAnim.value
+                }
+                val currentGesture = gestureEntry?.takeIf { revealing && it.isCardExpandRoute() }
+                return if (currentGesture != null) minOf(animValue, gestureProgress) else animValue
+            }
+
             fun isCardExpandBackdropActiveFor(hostEntry: BackStackEntry?): Boolean {
                 if (hostEntry == null || currentPaneEntry != null) return false
+                if (hostEntry === navigator.stack.firstOrNull() &&
+                    appBarBounds.returningCard != null &&
+                    cardExpandBackdropProgress() <= 0.02f
+                ) {
+                    return false
+                }
                 val currentGesture = gestureEntry?.takeIf { revealing && it.isCardExpandRoute() }
                 if (currentGesture != null) {
                     return currentGesture.cardExpandParent() === hostEntry
@@ -628,17 +661,6 @@ fun AppNavHost(
                 }
                 return cardBackdropTailEntry === hostEntry &&
                     cardBackdropAnim.value > CardExpandTransitionDefaults.BACKDROP_SCRIM_THRESHOLD_ALPHA
-            }
-
-            fun cardExpandBackdropProgress(): Float {
-                val currentLeaving = currentLeavingCardExpand()
-                val animValue = when {
-                    currentLeaving != null && !backdropCommitSnapped ->
-                        minOf(cardBackdropAnim.value, currentLeaving.exitStartProgress)
-                    else -> cardBackdropAnim.value
-                }
-                val currentGesture = gestureEntry?.takeIf { revealing && it.isCardExpandRoute() }
-                return if (currentGesture != null) minOf(animValue, gestureProgress) else animValue
             }
             fun isMainOccluded(): Boolean {
                 val mainEntry = navigator.stack.firstOrNull()
@@ -925,7 +947,7 @@ fun AppNavHost(
                                 isCardExpand && targetState == EnterExitState.Visible && grows ->
                                     CardExpandTransitionDefaults.openSpringSpec(largeScreen = wide)
                                 isCardExpand && targetState == EnterExitState.PostExit ->
-                                    CardExpandTransitionDefaults.closeSpringSpec(largeScreen = wide)
+                                    ExpandReturnSpringSpec
                                 targetState == EnterExitState.PostExit ->
                                     tween(exitExpandDuration(entry), easing = ExpandEasing)
                                 else -> tween(ExpandDurationMillis, easing = ExpandEasing)
@@ -1098,7 +1120,7 @@ fun AppNavHost(
                                 break
                             }
                             if (transition.targetState == EnterExitState.PostExit &&
-                                pageProgress() <= CardExitSettleThreshold &&
+                                !transition.isRunning &&
                                 pageOffset().getDistance() <= CardExitSettleOffsetPx
                             ) {
                                 entry.exitSettled = true
@@ -1134,9 +1156,46 @@ fun AppNavHost(
                                     }
                                     translationX = p * size.width
                                     alpha = if (entry.popped && (entry.fastForwarded || entry.exitSettled)) 0f else 1f
-                                    if (slides) {
+                                    val isSliding = slides && (
+                                        transition.currentState != transition.targetState ||
+                                            transition.isRunning ||
+                                            previewing ||
+                                            (entry.popped && !entry.fastForwarded && !entry.exitSettled)
+                                        )
+                                    if (!isSliding) {
+                                        shape = androidx.compose.ui.graphics.RectangleShape
+                                        clip = false
+                                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
+                                    } else if (gpuSlideCornerMask != null && screenCornerRadius > 0.dp && canUseGpuExpandMask(size)) {
+                                        shape = androidx.compose.ui.graphics.RectangleShape
+                                        clip = false
+                                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                                    } else {
                                         shape = slideShape
                                         clip = true
+                                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
+                                    }
+                                }
+                                .drawWithContent {
+                                    drawContent()
+                                    val isSliding = slides && (
+                                        transition.currentState != transition.targetState ||
+                                            transition.isRunning ||
+                                            previewing ||
+                                            (entry.popped && !entry.fastForwarded && !entry.exitSettled)
+                                        )
+                                    if (isSliding &&
+                                        gpuSlideCornerMask != null &&
+                                        screenCornerRadius > 0.dp &&
+                                        canUseGpuExpandMask(size) &&
+                                        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
+                                    ) {
+                                        gpuSlideCornerMask.drawCorners(
+                                            canvas = drawContext.canvas,
+                                            width = size.width,
+                                            height = size.height,
+                                            rawRadiusPx = screenCornerRadius.toPx(),
+                                        )
                                     }
                                 }
                                 .backRevealScrim(
@@ -1174,10 +1233,11 @@ fun AppNavHost(
                                 fade = pageFade,
                                 offset = pageOffset,
                                 exiting = { entry.popped || entryGesture() < 1f },
+                                cropDetailCard = entry.route is Route.Feed && !wide,
                             ) {
                                 // Only the active top overlay attaches to the shared ScrollToTopController;
                                 // covered or exiting routes detach so they cannot hijack scroll-to-top.
-                                ScrollToTopPage(active = entry === currentPageOverlay) {
+                                RouteScrollToTop(active = entry === currentPageOverlay) {
                                     LeavingPage(entry, leavingEntries) {
                                         // Overlay sheets and dialogs draw in the outermost COUI Scaffold
                                         // above them. Several screens place theirs beside, not inside,
@@ -1337,6 +1397,34 @@ fun AppNavHost(
                 }
             }
             ImageDismissOverlay(imageOrigins, rootHost)
+            if (warmupSlideCorners &&
+                gpuSlideCornerMask != null &&
+                android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
+            ) {
+                androidx.compose.ui.layout.Layout(
+                    content = {
+                        Box(
+                            Modifier.drawBehind {
+                                drawRect(Color.White, size = Size(8f, 8f))
+                                gpuSlideCornerMask.drawCorners(
+                                    canvas = drawContext.canvas,
+                                    width = 8f,
+                                    height = 8f,
+                                    rawRadiusPx = 2f,
+                                )
+                            },
+                        )
+                    },
+                ) { measurables, _ ->
+                    val placeable = measurables.first().measure(androidx.compose.ui.unit.Constraints.fixed(8, 8))
+                    layout(0, 0) {
+                        placeable.placeWithLayer(0, 0) {
+                            alpha = 0.004f
+                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
+                        }
+                    }
+                }
+            }
         }
     }
     }
@@ -1640,7 +1728,9 @@ private fun LeavingPage(
                                 shape = OutOfReach
                             }
                             .drawWithContent {
-                                picture.record { this@drawWithContent.drawContent() }
+                                if (!recorded[0]) {
+                                    picture.record { this@drawWithContent.drawContent() }
+                                }
                             }
                     } else {
                         Modifier

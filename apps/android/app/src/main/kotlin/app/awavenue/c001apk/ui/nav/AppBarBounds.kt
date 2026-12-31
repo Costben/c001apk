@@ -2,8 +2,14 @@ package app.awavenue.c001apk.ui.nav
 
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.positionInRoot
 import kotlin.math.roundToInt
 
@@ -74,6 +80,30 @@ class AppBarBounds {
 
     /** Per-route bar bottom edge for pushed pages so deeper navigation does not clobber earlier pages. */
     private val pageBounds = HashMap<Route, Float>()
+
+    /** Floating bottom bar top edge and height in root coordinates; zero when unavailable. */
+    var bottomBarTop by mutableFloatStateOf(0f)
+        private set
+
+    var bottomBarHeight by mutableFloatStateOf(0f)
+        private set
+
+    // C34: Let the home list draw tall returning cards underneath the floating bottom bar.
+    internal var returningCard by mutableStateOf<(DrawScope.() -> Unit)?>(null)
+
+    internal fun acceptsReturningCard(card: Rect, progress: Float): Boolean =
+        progress <= ExpandReturnFadeStart && bottomBarTop > 0f && bottomBarHeight > 0f &&
+            !card.isEmpty && card.bottom > bottomBarTop && card.top < bottomBarTop + bottomBarHeight
+
+    fun reportBottomBar(top: Float, height: Float) {
+        bottomBarTop = top
+        bottomBarHeight = height
+    }
+
+    fun clearBottomBar() {
+        bottomBarTop = 0f
+        bottomBarHeight = 0f
+    }
 
     /**
      * Set when a row is popped back into a page that lost its composition while covered. That

@@ -1,13 +1,19 @@
 package app.awavenue.c001apk.ui.nav
 
+import android.graphics.RuntimeShader
 import android.os.Build
 import android.view.RoundedCorner
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyListState
@@ -24,20 +30,28 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.CompositingStrategy as LayerCompositingStrategy
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -49,17 +63,24 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import app.awavenue.c001apk.ui.common.circleBlendWeight
+import io.github.suqi8.coui.kmp.basic.TopAppBarDefaults
+import io.github.suqi8.coui.kmp.squircle.SquircleDefaults
 import io.github.suqi8.coui.kmp.squircle.SquircleShape
+import io.github.suqi8.coui.kmp.squircle.addSquircleRect
 import io.github.suqi8.coui.kmp.squircle.isSquircleEnabled
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.calculateCardExpandCornerBlend
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.ceil
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
@@ -258,7 +279,9 @@ internal class ExpandOriginVisibility(
                 bounds.width to bounds.height
             }
         }
-        return canDrawCardWithinHost(widthPx, heightPx, hostWidthPx)
+        return widthPx.isFinite() && heightPx.isFinite() &&
+            widthPx in 1f..MaxSnapshotDimensionPx.toFloat() &&
+            heightPx in 1f..MaxSnapshotDimensionPx.toFloat()
     }
 
     private fun matches(active: ExpandOrigin?, candidate: ExpandOrigin): Boolean {
@@ -387,25 +410,154 @@ internal fun rememberScreenCornerRadius(): Dp {
 /** COUI's move curve: a quick start that settles softly, the way system cards open. */
 internal val ExpandEasing = CubicBezierEasing(0.3f, 0f, 0.1f, 1f)
 internal const val ExpandDurationMillis = 420
+internal const val ExpandReturnFadeStart = 0.28f
 
-// The page fades in under the card first, and the card (drawn on top, opaque) only starts fading
-// once the page is already partly there and is gone after the page is fully in. Taking turns at a
-// single point left both at zero alpha there, and the frame's bare fill flashed as a grey card.
-private const val PageFadeLength = 0.25f
-private const val CardFadeStart = 0.1f
-private const val CardFadeEnd = 0.35f
+internal val ExpandReturnSpringSpec: SpringSpec<Float> = spring(
+    dampingRatio = 0.78f,
+    stiffness = 160f,
+    visibilityThreshold = 0.001f,
+)
 
-// On the way out the card comes back over the page as the frame closes in on it, between these two
-// points of the frame's travel. Unlike the way in, the two cross-fade instead of taking turns: a
-// back gesture can hold the frame anywhere, and a gap between them would leave the frame's bare
-// fill on screen for as long as the finger stays there.
-private const val ExitCardStart = 0.4f
-private const val ExitCardEnd = 0.08f
+private val BounceShrinkDp = 2.5.dp
+private val BounceShiftDp = 3.5.dp
 
 // Without any drawing of the card to come back to, the page stays on screen until the frame is all
 // but at the card's bounds and hands over to the real card in the last couple of percent. Fading it
 // earlier leaves the frame's own fill as a blank card-coloured rectangle shrinking over the list.
 private const val ExitHandoverProgress = 0.02f
+
+internal data class DetailExpandCrop(
+    val left: Float,
+    val right: Float,
+    val top: Float,
+)
+
+internal fun computeDetailExpandCrop(
+    enabled: Boolean,
+    leftInsetPx: Float,
+    rightInsetPx: Float,
+    topInsetPx: Float,
+    p: Float,
+    exiting: Boolean,
+): DetailExpandCrop {
+    val pClamped = p.coerceIn(0f, 1f)
+    if (!enabled) {
+        return DetailExpandCrop(
+            left = 0f,
+            right = 0f,
+            top = topInsetPx * (1f - pClamped),
+        )
+    }
+    val cropFraction = if (exiting) {
+        1f - ((pClamped - 0.24f) / 0.76f).coerceIn(0f, 1f).pow(1.6f)
+    } else {
+        1f - pClamped
+    }
+    return DetailExpandCrop(
+        left = leftInsetPx * cropFraction,
+        right = rightInsetPx * cropFraction,
+        top = topInsetPx * cropFraction,
+    )
+}
+
+internal data class ExpandFrameRect(
+    val left: Float,
+    val top: Float,
+    val width: Float,
+    val height: Float,
+    val pClamped: Float,
+)
+
+internal fun Density.computeExpandFrame(
+    bounds: Rect,
+    stageWidth: Float,
+    stageHeight: Float,
+    dragOffset: Offset,
+    p: Float,
+    exiting: Boolean,
+): ExpandFrameRect {
+    val pClamped = p.coerceIn(0f, 1f)
+    val width: Float
+    val height: Float
+    val left: Float
+    val top: Float
+    if (p < 0f) {
+        val bounceFraction = (-p / 0.0189f).coerceIn(0f, 1.3f)
+        val shrinkPx = BounceShrinkDp.toPx() * bounceFraction
+        val maxShiftPx = BounceShiftDp.toPx() * bounceFraction
+        width = (bounds.width - shrinkPx).coerceAtLeast(bounds.width * 0.85f)
+        height = (bounds.height - shrinkPx).coerceAtLeast(bounds.height * 0.85f)
+        val dirX = if (stageWidth > 0f) {
+            ((bounds.center.x - stageWidth * 0.5f) / (stageWidth * 0.5f)).coerceIn(-1f, 1f)
+        } else {
+            0f
+        }
+        val dirY = if (stageHeight > 0f) {
+            ((bounds.center.y - stageHeight * 0.5f) / (stageHeight * 0.5f)).coerceIn(-1f, 1f)
+        } else {
+            0f
+        }
+        left = bounds.left + (bounds.width - width) * 0.5f + dirX * maxShiftPx
+        top = bounds.top + (bounds.height - height) * 0.5f + dirY * maxShiftPx
+    } else {
+        width = lerp(bounds.width, stageWidth, pClamped)
+        val cardH = if (bounds.width > 0f) {
+            bounds.height * (width / bounds.width)
+        } else {
+            lerp(bounds.height, stageHeight, pClamped)
+        }
+        val boundedCardH = if (bounds.height <= stageHeight) cardH.coerceAtMost(stageHeight) else cardH
+        height = if (exiting) {
+            val t = ((pClamped - 0.24f) / 0.76f).coerceIn(0f, 1f)
+            lerp(boundedCardH, stageHeight, t.pow(1.6f))
+        } else {
+            lerp(bounds.height, stageHeight, pClamped)
+        }
+        left = lerp(bounds.left, 0f, pClamped) + dragOffset.x
+        top = lerp(bounds.top, 0f, pClamped) + dragOffset.y
+    }
+    return ExpandFrameRect(left = left, top = top, width = width, height = height, pClamped = pClamped)
+}
+
+internal fun computeExpandScale(
+    frameWidth: Float,
+    frameHeight: Float,
+    visibleWidth: Float,
+    visibleHeight: Float,
+    cropDetailCard: Boolean,
+): Float {
+    val coverX = if (visibleWidth > 0f && frameWidth > 0f) frameWidth / visibleWidth else 1f
+    val coverY = if (visibleHeight > 0f && frameHeight > 0f) frameHeight / visibleHeight else 1f
+    val cover = maxOf(coverX, coverY)
+    return when {
+        cropDetailCard -> coverX
+        cover > 1f -> minOf(coverX, 1f)
+        else -> cover
+    }
+}
+
+private fun GraphicsLayer.setOffscreenCaching(enabled: Boolean) {
+    if (isReleased) return
+    val target = if (enabled) LayerCompositingStrategy.Offscreen else LayerCompositingStrategy.Auto
+    if (compositingStrategy != target) {
+        compositingStrategy = target
+    }
+}
+
+private data class ExpandRectClipShape(
+    private val widthPx: Float,
+    private val heightPx: Float,
+) : Shape {
+    override fun createOutline(
+        size: Size,
+        layoutDirection: LayoutDirection,
+        density: Density,
+    ): Outline {
+        val w = widthPx.coerceAtLeast(0f)
+        val h = heightPx.coerceAtLeast(0f)
+        return if (w <= 0f || h <= 0f) Outline.Rectangle(Rect.Zero) else Outline.Rectangle(Rect(0f, 0f, w, h))
+    }
+}
 
 /**
  * Hosts a page that grows out of [origin]. [progress] drives the frame from the element's bounds
@@ -420,47 +572,57 @@ internal fun ExpandFrame(
     fade: () -> Float,
     offset: () -> Offset = { Offset.Zero },
     exiting: () -> Boolean = { false },
+    cropDetailCard: Boolean = false,
+    detailTopInsetDp: Dp = TopAppBarDefaults.SmallTopAppBarCenterHeight + 6.dp,
+    detailHorizontalInsetDp: Dp = 12.dp,
     content: @Composable () -> Unit,
 ) {
     val pageColor = COUITheme.colorScheme.surface
     val squircle = isSquircleEnabled()
-    val statusBars = WindowInsets.statusBars
+    val density = LocalDensity.current
+    val statusBarTopPx = with(density) { WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx() }
+    val detailTopInsetPx = statusBarTopPx + with(density) { detailTopInsetDp.toPx() }
+    val detailSideInsetPx = if (cropDetailCard) with(density) { detailHorizontalInsetDp.toPx() } else 0f
     val frame = remember { ExpandGeometry() }
     val screenCornerRadius = rememberScreenCornerRadius()
     val visibility = LocalExpandOriginVisibility.current
+    val appBarBounds = LocalAppBarBounds.current
+    val snapshotCompositeLayer = rememberGraphicsLayer()
+    val snapshotClipPath = remember { Path() }
+    val gpuCornerMask = remember(squircle) {
+        if (squircle && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ExpandCornerMask()
+        } else {
+            null
+        }
+    }
 
     fun active(): ExpandOrigin? = origin?.takeIf { progress() < 1f && it.hasBounds }
 
     fun liveOrSource(source: ExpandOrigin): ExpandOrigin =
         if (exiting()) visibility?.resolveLive(source) ?: source else source
 
-    // How much of the card shows over the page on the way out, or null when nothing of it is left
-    // to show (or it exceeds layer limits) and the page has to hand over to the real one in place.
-    fun exitCardAlpha(source: ExpandOrigin, drawOrigin: ExpandOrigin, bounds: Rect, hostWidth: Float): Float? {
-        val drawable = (drawOrigin.hasDrawableLayer() || source.picture != null) &&
-            canDrawCardOverlay(bounds.width, bounds.height, hostWidth)
-        return if (drawable) {
-            ((ExitCardStart - progress().coerceIn(0f, 1f)) / (ExitCardStart - ExitCardEnd)).coerceIn(0f, 1f)
+    fun hasSnapshotSource(source: ExpandOrigin, drawOrigin: ExpandOrigin, bounds: Rect): Boolean {
+        if (bounds.width <= 0f || bounds.height <= 0f) return false
+        return (drawOrigin.hasDrawableLayer() || source.picture != null) &&
+            bounds.width in 1f..MaxSnapshotDimensionPx.toFloat() &&
+            bounds.height in 1f..MaxSnapshotDimensionPx.toFloat()
+    }
+
+    fun contentAlpha(p: Float, f: Float, isExiting: Boolean): Float {
+        val pClamped = p.coerceIn(0f, 1f)
+        return if (isExiting) {
+            1f - ((ExpandReturnFadeStart - pClamped) / 0.22f).coerceIn(0f, 1f)
         } else {
-            null
+            ((f - 0.02f) / 0.24f).coerceIn(0f, 1f)
         }
     }
 
     // Taken while the page underneath is still composed: it is disposed once this one is fully in.
     if (origin != null) {
         LaunchedEffect(origin) {
-            // The home route remains alive underneath the detail page. Its live layer is still
-            // available for the return animation, so taking a Picture here only makes RenderThread
-            // compete with the transition for an unused bitmap snapshot.
             if (origin.page?.route == Route.Main) return@LaunchedEffect
-            // The page that owns the element is disposed as soon as the new one is fully in. On a
-            // page stacked over it that happens right around [SnapshotSettleMillis], so the still
-            // taken after the wait can find the element already released. Take one on the first
-            // frame too, while the element is certainly still drawn; the later one replaces it when
-            // the element did survive long enough for the press feedback to be gone.
             if (Build.VERSION.SDK_INT <= 32) {
-                // LayerSnapshotV28 uses the renderer's Picture path. Let the first transition
-                // settle before asking for it on old RenderThread implementations.
                 delay(SnapshotSettleMillis)
             } else {
                 kotlinx.coroutines.yield()
@@ -471,173 +633,39 @@ internal fun ExpandFrame(
         }
     }
 
-    fun computeCardAlpha(
-        source: ExpandOrigin,
-        drawOrigin: ExpandOrigin,
-        bounds: Rect,
-        hostWidth: Float,
-        p: Float,
-        f: Float,
-        isExiting: Boolean,
-    ): Float {
-        val exitCard = if (isExiting) exitCardAlpha(source, drawOrigin, bounds, hostWidth) else null
-        val handover = if (isExiting && exitCard == null) {
-            (p / ExitHandoverProgress).coerceIn(0f, 1f)
-        } else {
-            1f
-        }
-        return when {
-            exitCard != null -> exitCard
-            isExiting -> 1f - handover
-            else -> 1f - ((f - CardFadeStart) / (CardFadeEnd - CardFadeStart)).coerceIn(0f, 1f)
+    DisposableEffect(origin, snapshotCompositeLayer) {
+        onDispose {
+            origin?.layer?.alpha = 1f
+            snapshotCompositeLayer.setOffscreenCaching(false)
         }
     }
 
-    fun computeContentAlpha(
-        source: ExpandOrigin,
-        drawOrigin: ExpandOrigin,
-        bounds: Rect?,
-        hostWidth: Float,
-        p: Float,
-        f: Float,
-        isExiting: Boolean,
-    ): Float {
-        val exitCard = if (isExiting && bounds != null) {
-            exitCardAlpha(source, drawOrigin, bounds, hostWidth)
-        } else {
-            null
-        }
-        return when {
-            exitCard != null -> 1f - exitCard
-            isExiting -> (p / ExitHandoverProgress).coerceIn(0f, 1f)
-            else -> (f / PageFadeLength).coerceIn(0f, 1f)
-        }
+    val landingSource = active()
+    val landingDrawOrigin = landingSource?.let(::liveOrSource)
+    val landingBounds = if (landingSource != null && landingDrawOrigin != null) {
+        frame.bounds(landingDrawOrigin, landingSource, freeze = !exiting())
+    } else {
+        null
+    }
+    val landingBar = if (
+        exiting() &&
+        landingSource != null &&
+        landingSource.page?.route == Route.Main &&
+        landingBounds != null &&
+        appBarBounds.acceptsReturningCard(landingBounds, progress())
+    ) {
+        appBarBounds
+    } else {
+        null
     }
 
-    Box(
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .onPlaced { frame.host = it }
-            .graphicsLayer {
-                val source = active()
-                val drawOrigin = source?.let(::liveOrSource)
-                val bounds = if (source != null && drawOrigin != null) {
-                    frame.bounds(drawOrigin, source, freeze = !exiting())
-                } else {
-                    null
-                }
-                if (source == null || drawOrigin == null || bounds == null) {
-                    translationX = 0f
-                    translationY = 0f
-                    scaleX = 1f
-                    scaleY = 1f
-                    shape = RectangleShape
-                    clip = false
-                    return@graphicsLayer
-                }
-                val p = progress().coerceIn(0f, 1f)
-                val dragOffset = offset()
-                val left = lerp(bounds.left, 0f, p) + dragOffset.x
-                val top = lerp(bounds.top, 0f, p) + dragOffset.y
-                val width = lerp(bounds.width, size.width, p)
-                val height = lerp(bounds.height, size.height, p)
-                // Scaled by width only, so the page keeps its own layout and just reads smaller.
-                val scale = if (size.width > 0f) width / size.width else 0f
-                if (!scale.isFinite() || scale <= 0f || !height.isFinite() || height <= 0f) {
-                    translationX = 0f
-                    translationY = 0f
-                    scaleX = 1f
-                    scaleY = 1f
-                    shape = RectangleShape
-                    clip = false
-                    return@graphicsLayer
-                }
-                val radius = lerp(
-                    drawOrigin.cornerRadius.toPx(),
-                    screenCornerRadius.toPx(),
-                    calculateCardExpandCornerBlend(p),
-                ) / scale
-                val unscaledHeight = height / scale
-                if (!radius.isFinite() || !unscaledHeight.isFinite() || unscaledHeight <= 0f) {
-                    translationX = 0f
-                    translationY = 0f
-                    scaleX = 1f
-                    scaleY = 1f
-                    shape = RectangleShape
-                    clip = false
-                    return@graphicsLayer
-                }
-                transformOrigin = TransformOrigin(0f, 0f)
-                translationX = left
-                translationY = top
-                scaleX = scale
-                scaleY = scale
-                shape = FrameShape(unscaledHeight, (radius / density).dp, squircle)
-                clip = true
-            }
-            .drawWithContent {
-                val source = active()
-                val drawOrigin = source?.let(::liveOrSource)
-                val bounds = if (source != null && drawOrigin != null) {
-                    frame.bounds(drawOrigin, source, freeze = !exiting())
-                } else {
-                    null
-                }
-                if (source == null || drawOrigin == null || bounds == null) {
-                    drawContent()
-                    return@drawWithContent
-                }
-                val p = progress().coerceIn(0f, 1f)
-                val f = fade().coerceIn(0f, 1f)
-                val isExiting = exiting()
-                val exitCard = if (isExiting) exitCardAlpha(source, drawOrigin, bounds, size.width) else null
-                val hasCardVisual = (drawOrigin.hasDrawableLayer() || source.picture != null) &&
-                    canDrawCardOverlay(bounds.width, bounds.height, size.width)
-                val contentAlpha = computeContentAlpha(source, drawOrigin, bounds, size.width, p, f, isExiting)
-                // Only a page leaving with no drawing of the card left hands over without one: the
-                // fill goes once the frame has arrived, and the real card underneath shows through.
-                // On enter, if neither the card overlay nor the page content can draw yet on frame 0,
-                // keep the frame transparent so the live card underneath stays visible.
-                val handover = when {
-                    isExiting && exitCard == null -> (p / ExitHandoverProgress).coerceIn(0f, 1f)
-                    !isExiting && !hasCardVisual && contentAlpha <= 0f -> 0f
-                    else -> 1f
-                }
-                // The frame fills with the page's own colour, not the card's: in light mode a card is
-                // white and the page grey, so a card-coloured fill read as a white flash for the
-                // first frames. The card is still there under the tapped element below. The frame
-                // stays opaque, so a dark card's translucent white cannot let the list show through.
-                if (handover > 0f) {
-                    drawRect(color = pageColor, alpha = handover)
-                }
-                drawContent()
-            },
+            .onPlaced { frame.host = it },
     ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    val source = active()
-                    if (source == null) {
-                        alpha = 1f
-                        translationY = 0f
-                    } else {
-                        // On the way out the page gives way to the card as it fades back in, so there
-                        // is always one of the two on the frame and never a bare fill. With no card
-                        // to fade to it keeps drawing until the frame reaches the real one.
-                        val drawOrigin = liveOrSource(source)
-                        val bounds = frame.bounds(drawOrigin, source, freeze = !exiting())
-                        val p = progress().coerceIn(0f, 1f)
-                        val f = fade().coerceIn(0f, 1f)
-                        alpha = computeContentAlpha(source, drawOrigin, bounds, size.width, p, f, exiting())
-                        // A full-screen page starts below the status bar; inside a card-sized frame
-                        // that gap is just an empty band, so the page rides up into it.
-                        translationY = -statusBars.getTop(this) * (1f - p)
-                    }
-                },
-        ) { content() }
-        // The tapped element rides on top in its own hardware graphicsLayer so drawLayer(origin.layer)
-        // composites cleanly with hardware alpha instead of using canvas.saveLayer in drawWithContent.
+        val rootWidthPx = constraints.maxWidth.toFloat()
+        val rootHeightPx = constraints.maxHeight.toFloat()
         Box(
             Modifier
                 .fillMaxSize()
@@ -650,54 +678,354 @@ internal fun ExpandFrame(
                         null
                     }
                     if (source == null || drawOrigin == null || bounds == null) {
-                        alpha = 0f
+                        translationX = 0f
+                        translationY = 0f
+                        scaleX = 1f
+                        scaleY = 1f
+                        shape = RectangleShape
+                        clip = false
                         compositingStrategy = CompositingStrategy.Auto
                         return@graphicsLayer
                     }
-                    val p = progress().coerceIn(0f, 1f)
-                    val f = fade().coerceIn(0f, 1f)
-                    val cardAlpha = computeCardAlpha(source, drawOrigin, bounds, size.width, p, f, exiting())
-                    // Do not gate layer alpha on hasDrawableLayer() here: layer.size is updated during
-                    // draw, after this graphicsLayer lambda runs on frame 0, so checking it here would
-                    // lock alpha to 0f for the entire first frame. drawWithContent skips drawing if
-                    // neither live layer nor picture is ready.
-                    val canDraw = cardAlpha > 0f && canDrawCardOverlay(bounds.width, bounds.height, size.width)
-                    alpha = if (canDraw) cardAlpha else 0f
-                    compositingStrategy = if (alpha in 0.001f..0.999f) {
-                        CompositingStrategy.Offscreen
+                    val stageWidth = if (size.width > 0f) size.width else rootWidthPx
+                    val stageHeight = if (size.height > 0f) size.height else rootHeightPx
+                    val p = progress()
+                    val isExiting = exiting()
+                    val rect = computeExpandFrame(bounds, stageWidth, stageHeight, offset(), p, isExiting)
+                    val crop = computeDetailExpandCrop(
+                        enabled = cropDetailCard,
+                        leftInsetPx = detailSideInsetPx,
+                        rightInsetPx = detailSideInsetPx,
+                        topInsetPx = if (cropDetailCard) detailTopInsetPx else statusBarTopPx,
+                        p = p,
+                        exiting = isExiting,
+                    )
+                    val visibleWidth = (stageWidth - crop.left - crop.right).coerceAtLeast(1f)
+                    val visibleHeight = (stageHeight - crop.top).coerceAtLeast(1f)
+                    val scale = computeExpandScale(rect.width, rect.height, visibleWidth, visibleHeight, cropDetailCard)
+                    if (!scale.isFinite() || scale <= 0f) {
+                        translationX = 0f
+                        translationY = 0f
+                        scaleX = 1f
+                        scaleY = 1f
+                        shape = RectangleShape
+                        clip = false
+                        compositingStrategy = CompositingStrategy.Auto
+                        return@graphicsLayer
+                    }
+                    val localW = rect.width / scale
+                    val localH = rect.height / scale
+                    val unscaledRadiusPx = lerp(
+                        drawOrigin.cornerRadius.toPx(),
+                        screenCornerRadius.toPx(),
+                        calculateCardExpandCornerBlend(rect.pClamped),
+                    ) / scale
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    translationX = rect.left
+                    translationY = rect.top
+                    scaleX = scale
+                    scaleY = scale
+                    val needsClip = p < 1f || offset() != Offset.Zero
+                    if (needsClip) {
+                        if (gpuCornerMask != null && canUseGpuExpandMask(Size(localW, localH))) {
+                            shape = ExpandRectClipShape(localW, localH)
+                            clip = true
+                            compositingStrategy = if (unscaledRadiusPx > 0.5f) {
+                                CompositingStrategy.Offscreen
+                            } else {
+                                CompositingStrategy.Auto
+                            }
+                        } else {
+                            shape = FrameShape(
+                                localH,
+                                with(density) { unscaledRadiusPx.toDp() },
+                                squircle,
+                            )
+                            clip = true
+                            compositingStrategy = CompositingStrategy.Auto
+                        }
                     } else {
-                        CompositingStrategy.Auto
+                        shape = RectangleShape
+                        clip = false
+                        compositingStrategy = CompositingStrategy.Auto
                     }
                 }
                 .drawWithContent {
-                    val source = active() ?: return@drawWithContent
-                    val drawOrigin = liveOrSource(source)
-                    val bounds = frame.bounds(drawOrigin, source, freeze = !exiting()) ?: return@drawWithContent
-                    val p = progress().coerceIn(0f, 1f)
+                    val source = active()
+                    val drawOrigin = source?.let(::liveOrSource)
+                    val bounds = if (source != null && drawOrigin != null) {
+                        frame.bounds(drawOrigin, source, freeze = !exiting())
+                    } else {
+                        null
+                    }
+                    if (source == null || drawOrigin == null || bounds == null) {
+                        drawContent()
+                        return@drawWithContent
+                    }
+                    val p = progress()
                     val f = fade().coerceIn(0f, 1f)
-                    val cardAlpha = computeCardAlpha(source, drawOrigin, bounds, size.width, p, f, exiting())
-                    val useLiveLayer = drawOrigin.hasDrawableLayer()
-                    val picture = source.picture
-                    if (cardAlpha > 0f && (useLiveLayer || picture != null) &&
-                        canDrawCardOverlay(bounds.width, bounds.height, size.width)
-                    ) {
-                        val k = size.width / bounds.width
-                        val dstWidth = bounds.width.roundToInt()
-                        val dstHeight = bounds.height.roundToInt()
-                        withTransform({ scale(k, k, pivot = Offset.Zero) }) {
-                            drawRect(drawOrigin.color.compositeOver(pageColor), size = bounds.size)
-                            if (useLiveLayer) {
-                                drawLayer(drawOrigin.layer)
-                            } else if (picture != null) {
-                                drawImage(
-                                    picture,
-                                    dstSize = IntSize(dstWidth, dstHeight),
-                                )
+                    val isExiting = exiting()
+                    if (!isExiting && p <= 0.0005f && !hasSnapshotSource(source, drawOrigin, bounds)) {
+                        return@drawWithContent
+                    }
+                    val stageWidth = if (size.width > 0f) size.width else rootWidthPx
+                    val stageHeight = if (size.height > 0f) size.height else rootHeightPx
+                    val rect = computeExpandFrame(bounds, stageWidth, stageHeight, offset(), p, isExiting)
+                    val crop = computeDetailExpandCrop(
+                        enabled = cropDetailCard,
+                        leftInsetPx = detailSideInsetPx,
+                        rightInsetPx = detailSideInsetPx,
+                        topInsetPx = if (cropDetailCard) detailTopInsetPx else statusBarTopPx,
+                        p = p,
+                        exiting = isExiting,
+                    )
+                    val visibleWidth = (stageWidth - crop.left - crop.right).coerceAtLeast(1f)
+                    val visibleHeight = (stageHeight - crop.top).coerceAtLeast(1f)
+                    val scale = computeExpandScale(rect.width, rect.height, visibleWidth, visibleHeight, cropDetailCard)
+                    val hasSnapshot = hasSnapshotSource(source, drawOrigin, bounds)
+                    val ca = contentAlpha(p, f, isExiting)
+                    val handover = when {
+                        isExiting && !hasSnapshot -> (p.coerceIn(0f, 1f) / ExitHandoverProgress).coerceIn(0f, 1f)
+                        !isExiting && !hasSnapshot && ca <= 0f -> 0f
+                        else -> 1f
+                    }
+                    if (handover > 0f || ca > 0.001f) {
+                        drawContent()
+                    }
+                    val mask = gpuCornerMask?.takeIf {
+                        scale.isFinite() && scale > 0f && canUseGpuExpandMask(Size(rect.width / scale, rect.height / scale))
+                    }
+                    if (mask != null && (p < 1f || offset() != Offset.Zero) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val unscaledRadiusPx = lerp(
+                            drawOrigin.cornerRadius.toPx(),
+                            screenCornerRadius.toPx(),
+                            calculateCardExpandCornerBlend(rect.pClamped),
+                        ) / scale
+                        mask.drawCorners(
+                            canvas = drawContext.canvas,
+                            width = rect.width / scale,
+                            height = rect.height / scale,
+                            rawRadiusPx = unscaledRadiusPx,
+                        )
+                    }
+                },
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val source = active()
+                        if (source == null) {
+                            alpha = 1f
+                            translationX = 0f
+                            translationY = 0f
+                            compositingStrategy = CompositingStrategy.Auto
+                        } else {
+                            val drawOrigin = liveOrSource(source)
+                            val bounds = frame.bounds(drawOrigin, source, freeze = !exiting())
+                            val p = progress()
+                            val f = fade().coerceIn(0f, 1f)
+                            val isExiting = exiting()
+                            val crop = computeDetailExpandCrop(
+                                enabled = cropDetailCard,
+                                leftInsetPx = detailSideInsetPx,
+                                rightInsetPx = detailSideInsetPx,
+                                topInsetPx = if (cropDetailCard) detailTopInsetPx else statusBarTopPx,
+                                p = p,
+                                exiting = isExiting,
+                            )
+                            translationX = -crop.left
+                            translationY = -crop.top
+                            val hasSnapshot = bounds != null && hasSnapshotSource(source, drawOrigin, bounds)
+                            val fadeDetail = landingBar != null || !hasSnapshot
+                            val detailAlpha = if (fadeDetail) {
+                                if (isExiting && !hasSnapshot) {
+                                    (p.coerceIn(0f, 1f) / ExitHandoverProgress).coerceIn(0f, 1f)
+                                } else {
+                                    contentAlpha(p, f, isExiting)
+                                }
+                            } else {
+                                1f
+                            }
+                            alpha = detailAlpha
+                            compositingStrategy = if (detailAlpha in 0.001f..0.999f) {
+                                CompositingStrategy.Offscreen
+                            } else {
+                                CompositingStrategy.Auto
                             }
                         }
                     }
-                },
+                    .drawBehind {
+                        val source = active() ?: return@drawBehind
+                        val drawOrigin = liveOrSource(source)
+                        val bounds = frame.bounds(drawOrigin, source, freeze = !exiting()) ?: return@drawBehind
+                        val isExiting = exiting()
+                        val hasSnapshot = hasSnapshotSource(source, drawOrigin, bounds)
+                        if (!isExiting || hasSnapshot) {
+                            drawRect(pageColor)
+                        }
+                    },
+            ) { content() }
+        }
+        // Screen-space sibling snapshot overlay so tall feed cards never get clipped or zoomed by child 1's scale.
+        val drawSnapshot: DrawScope.() -> Unit = {
+            val source = active()
+            if (source != null) {
+                val drawOrigin = liveOrSource(source)
+                val bounds = frame.bounds(drawOrigin, source, freeze = !exiting())
+                if (bounds != null && hasSnapshotSource(source, drawOrigin, bounds)) {
+                    val p = progress()
+                    val f = fade().coerceIn(0f, 1f)
+                    val isExiting = exiting()
+                    val snapAlpha = if (landingBar != null) 1f else 1f - contentAlpha(p, f, isExiting)
+                    val rect = computeExpandFrame(bounds, size.width, size.height, offset(), p, isExiting)
+                    val radiusPx = lerp(
+                        drawOrigin.cornerRadius.toPx(),
+                        screenCornerRadius.toPx(),
+                        calculateCardExpandCornerBlend(rect.pClamped),
+                    ).coerceAtLeast(0f)
+                    val backdrop = drawOrigin.color.compositeOver(pageColor)
+                    drawScreenSpaceCardSnapshot(
+                        source = source,
+                        drawOrigin = drawOrigin,
+                        compositeLayer = snapshotCompositeLayer,
+                        backdropSurface = backdrop,
+                        frame = rect,
+                        alpha = snapAlpha,
+                        radiusPx = radiusPx,
+                        squircleEnabled = squircle,
+                        clipPathBuffer = snapshotClipPath,
+                        gpuCornerMask = gpuCornerMask,
+                    )
+                } else {
+                    snapshotCompositeLayer.setOffscreenCaching(false)
+                }
+            } else {
+                snapshotCompositeLayer.setOffscreenCaching(false)
+            }
+        }
+        if (landingBar == null) {
+            Box(Modifier.fillMaxSize().drawBehind(drawSnapshot))
+        } else {
+            DisposableEffect(landingBar, drawSnapshot) {
+                landingBar.returningCard = drawSnapshot
+                onDispose {
+                    if (landingBar.returningCard === drawSnapshot) landingBar.returningCard = null
+                }
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawScreenSpaceCardSnapshot(
+    source: ExpandOrigin,
+    drawOrigin: ExpandOrigin,
+    compositeLayer: GraphicsLayer,
+    backdropSurface: Color,
+    frame: ExpandFrameRect,
+    alpha: Float,
+    radiusPx: Float,
+    squircleEnabled: Boolean,
+    clipPathBuffer: Path,
+    gpuCornerMask: ExpandCornerMask?,
+) {
+    if (alpha <= 0.001f || frame.width <= 0f || frame.height <= 0f) {
+        if (!drawOrigin.layer.isReleased && drawOrigin.layer.alpha != 1f) drawOrigin.layer.alpha = 1f
+        compositeLayer.setOffscreenCaching(false)
+        return
+    }
+    val useLiveLayer = drawOrigin.hasDrawableLayer()
+    val picture = source.picture
+    val srcW = if (useLiveLayer) drawOrigin.layer.size.width else picture?.width ?: 0
+    val srcH = if (useLiveLayer) drawOrigin.layer.size.height else picture?.height ?: 0
+    if (srcW <= 0 || srcH <= 0) {
+        compositeLayer.setOffscreenCaching(false)
+        return
+    }
+    val width = frame.width
+    val height = frame.height
+    val scale = minOf(width / srcW, height / srcH)
+    val drawnWidth = srcW * scale
+    val drawnHeight = srcH * scale
+    val offsetX = (width - drawnWidth) / 2f
+    val offsetY = (height - drawnHeight) / 2f
+    fun DrawScope.drawSnapshotContent(contentAlpha: Float) {
+        withTransform({ translate(offsetX, offsetY) }) {
+            if (useLiveLayer) {
+                drawOrigin.layer.alpha = contentAlpha
+                withTransform({ scale(scale, scale, pivot = Offset.Zero) }) {
+                    drawLayer(drawOrigin.layer)
+                }
+            } else if (picture != null) {
+                drawImage(
+                    image = picture,
+                    dstOffset = IntOffset.Zero,
+                    dstSize = IntSize(
+                        drawnWidth.roundToInt().coerceAtLeast(1),
+                        drawnHeight.roundToInt().coerceAtLeast(1),
+                    ),
+                    alpha = contentAlpha,
+                )
+            }
+        }
+    }
+    val compositeW = ceil(width).toInt().coerceAtLeast(1)
+    val compositeH = ceil(height).toInt().coerceAtLeast(1)
+    val hasCorner = radiusPx > 0.5f
+    if (gpuCornerMask != null &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        !compositeLayer.isReleased &&
+        compositeW <= MaxSnapshotDimensionPx &&
+        compositeH <= MaxSnapshotDimensionPx
+    ) {
+        compositeLayer.setOffscreenCaching(true)
+        compositeLayer.alpha = alpha
+        compositeLayer.record(size = IntSize(compositeW, compositeH)) {
+            drawRect(backdropSurface, size = Size(compositeW.toFloat(), compositeH.toFloat()))
+            drawSnapshotContent(contentAlpha = 1f)
+            if (hasCorner) {
+                gpuCornerMask.drawCorners(
+                    canvas = drawContext.canvas,
+                    width = width,
+                    height = height,
+                    rawRadiusPx = radiusPx,
+                )
+            }
+        }
+        withTransform({ translate(frame.left, frame.top) }) {
+            drawLayer(compositeLayer)
+        }
+        return
+    }
+    clipPathBuffer.rewind()
+    if (hasCorner) {
+        clipPathBuffer.addSquircleRect(
+            width = width,
+            height = height,
+            cornerRadius = radiusPx,
+            squircleEnabled = squircleEnabled,
         )
+    } else {
+        clipPathBuffer.addRect(Rect(0f, 0f, width, height))
+    }
+    withTransform({ translate(frame.left, frame.top) }) {
+        clipPath(clipPathBuffer) {
+            if (alpha < 0.999f && !compositeLayer.isReleased &&
+                compositeW <= MaxSnapshotDimensionPx && compositeH <= MaxSnapshotDimensionPx
+            ) {
+                compositeLayer.setOffscreenCaching(true)
+                compositeLayer.alpha = alpha
+                compositeLayer.record(size = IntSize(compositeW, compositeH)) {
+                    drawRect(backdropSurface, size = Size(compositeW.toFloat(), compositeH.toFloat()))
+                    drawSnapshotContent(contentAlpha = 1f)
+                }
+                drawLayer(compositeLayer)
+            } else {
+                compositeLayer.setOffscreenCaching(false)
+                drawRect(backdropSurface, size = Size(ceil(width), ceil(height)))
+                drawSnapshotContent(contentAlpha = alpha)
+            }
+        }
     }
 }
 
@@ -767,6 +1095,106 @@ private class FrameShape(
         SquircleShape(cornerRadius, squircleEnabled = squircle)
             .createOutline(Size(size.width, height.coerceAtMost(size.height)), layoutDirection, density)
 }
+
+internal data class ExpandClipGeometry(
+    val scale: Float,
+    val unscaledHeight: Float,
+    val unscaledRadiusPx: Float,
+)
+
+internal fun canUseGpuExpandMask(size: Size): Boolean =
+    size.width > 0f && size.height > 0f &&
+        size.width <= MaxSnapshotDimensionPx && size.height <= MaxSnapshotDimensionPx
+
+internal fun computeExpandClipGeometry(
+    bounds: Rect,
+    hostSize: Size,
+    progress: Float,
+    originRadiusPx: Float,
+    screenRadiusPx: Float,
+): ExpandClipGeometry? {
+    val width = lerp(bounds.width, hostSize.width, progress)
+    val height = lerp(bounds.height, hostSize.height, progress)
+    // Scaled by width only, so the page keeps its own layout and just reads smaller.
+    val scale = if (hostSize.width > 0f) width / hostSize.width else 0f
+    if (!scale.isFinite() || scale <= 0f || !height.isFinite() || height <= 0f) return null
+    val radius = lerp(
+        originRadiusPx,
+        screenRadiusPx,
+        calculateCardExpandCornerBlend(progress),
+    ) / scale
+    val unscaledHeight = height / scale
+    if (!radius.isFinite() || !unscaledHeight.isFinite() || unscaledHeight <= 0f) return null
+    return ExpandClipGeometry(
+        scale = scale,
+        unscaledHeight = unscaledHeight,
+        unscaledRadiusPx = radius.coerceAtLeast(0f),
+    )
+}
+
+/**
+ * Carves the four G2 superellipse corners directly on GPU via AGSL [RuntimeShader] + [BlendMode.DstIn],
+ * avoiding per-frame full-screen `Outline.Generic(Path)` CPU software clip mask rasterization and
+ * multi-megabyte Vulkan mask texture uploads while [ExpandFrame] animates.
+ */
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+internal class ExpandCornerMask(private val exponent: Float = SquircleDefaults.Weight) {
+    private val shader = RuntimeShader(EXPAND_CORNER_MASK_SHADER)
+    private val composePaint = Paint().apply { blendMode = BlendMode.DstIn }
+    private val frameworkPaint = composePaint.asFrameworkPaint()
+
+    fun drawCorners(
+        canvas: Canvas,
+        width: Float,
+        height: Float,
+        rawRadiusPx: Float,
+    ) {
+        if (width <= 0f || height <= 0f || rawRadiusPx <= 0f) return
+        val halfMin = minOf(width, height) * 0.5f
+        val cornerSize = rawRadiusPx.coerceIn(0f, halfMin)
+        if (cornerSize <= 0f) return
+        shader.setFloatUniform("frameSize", width, height)
+        shader.setFloatUniform("cornerSize", cornerSize)
+        shader.setFloatUniform("blendWeight", circleBlendWeight(rawRadiusPx, halfMin))
+        shader.setFloatUniform("exponent", exponent)
+        frameworkPaint.shader = shader
+        canvas.drawRect(0f, 0f, cornerSize, cornerSize, composePaint)
+        canvas.drawRect(width - cornerSize, 0f, width, cornerSize, composePaint)
+        canvas.drawRect(width - cornerSize, height - cornerSize, width, height, composePaint)
+        canvas.drawRect(0f, height - cornerSize, cornerSize, height, composePaint)
+    }
+}
+
+private const val EXPAND_CORNER_MASK_SHADER = """
+uniform float2 frameSize;
+uniform float cornerSize;
+uniform float blendWeight;
+uniform float exponent;
+
+half4 main(float2 coord) {
+    float dx = min(coord.x, frameSize.x - coord.x);
+    float dy = min(coord.y, frameSize.y - coord.y);
+    if (cornerSize <= 0.0 || dx >= cornerSize || dy >= cornerSize) {
+        return half4(1.0);
+    }
+    float qx = cornerSize - dx;
+    float qy = cornerSize - dy;
+    float nx = max(qx, 0.0) / cornerSize;
+    float ny = max(qy, 0.0) / cornerSize;
+    float snx = max(nx, 1e-6);
+    float sny = max(ny, 1e-6);
+    float px = nx > 0.0 ? pow(snx, exponent) : 0.0;
+    float py = ny > 0.0 ? pow(sny, exponent) : 0.0;
+    float gx = nx > 0.0 ? exponent * pow(snx, exponent - 1.0) : 0.0;
+    float gy = ny > 0.0 ? exponent * pow(sny, exponent - 1.0) : 0.0;
+    float gradLen = max(length(float2(gx, gy)), 1e-5);
+    float squircleSdf = ((px + py - 1.0) / gradLen) * cornerSize;
+    float circleSdf = length(float2(qx, qy)) - cornerSize;
+    float dist = mix(squircleSdf, circleSdf, blendWeight);
+    half a = half(1.0 - smoothstep(-0.5, 0.5, dist));
+    return half4(a);
+}
+"""
 
 /**
  * Whether a route entering for the first time with [origin] should grow out of it. The image viewer
